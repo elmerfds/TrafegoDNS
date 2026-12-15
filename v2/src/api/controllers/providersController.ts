@@ -1,7 +1,9 @@
 /**
  * Providers Controller
  */
+import { URL } from 'node:url';
 import type { Request, Response } from 'express';
+import { isScopedOnly } from '../../core/syntheticUsers.js';
 import { v4 as uuidv4 } from 'uuid';
 import { getDatabase } from '../../database/connection.js';
 import { providers, dnsRecords } from '../../database/schema/index.js';
@@ -43,6 +45,22 @@ export const getProviderType = asyncHandler(async (req: Request, res: Response) 
 });
 
 /**
+ * A provider URL without user:password or query string, which can hold credentials
+ * (e.g. https://admin:secret@dns.example.com/api?token=…).
+ */
+function withoutSecrets(url: string): string {
+  try {
+    const u = new URL(url);
+    u.username = '';
+    u.password = '';
+    u.search = '';
+    return u.toString();
+  } catch {
+    return '';
+  }
+}
+
+/**
  * List all providers
  */
 export const listProviders = asyncHandler(async (req: Request, res: Response) => {
@@ -62,6 +80,9 @@ export const listProviders = asyncHandler(async (req: Request, res: Response) =>
 
   // Non-sensitive credential fields that can be exposed (zone info)
   const nonSensitiveFields = ['domain', 'zoneName', 'zoneId', 'zone', 'region', 'accountId', 'url', 'hostedZoneId'];
+
+  // A scope-only key (providers:read) gets names and zones only, never connection URLs
+  const scopedOnly = req.authMethod === 'apikey' && req.apiKey !== undefined && isScopedOnly(req.apiKey.permissions);
 
   // Add type info (features) and extract zone info from credentials
   const providersWithFeatures = allProviders.map((p) => {
@@ -87,6 +108,11 @@ export const listProviders = asyncHandler(async (req: Request, res: Response) =>
     const zoneInfo: Record<string, string> = {};
     for (const [key, value] of Object.entries(credentials)) {
       if (nonSensitiveFields.includes(key) && value) {
+        if (key === 'url') {
+          if (scopedOnly) continue;
+          zoneInfo[key] = withoutSecrets(value);
+          continue;
+        }
         zoneInfo[key] = value;
       }
     }

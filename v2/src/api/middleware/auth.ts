@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm';
 import { ApiError } from './errorHandler.js';
 import { createChildLogger } from '../../core/Logger.js';
 import { getConfig, type AuthMode } from '../../config/ConfigManager.js';
-import { ANONYMOUS_USER_ID, GLOBAL_API_KEY_USER_ID, effectiveKeyPermissions } from '../../core/syntheticUsers.js';
+import { ANONYMOUS_USER_ID, GLOBAL_API_KEY_USER_ID, effectiveKeyPermissions, grantsPermission, isScopedOnly } from '../../core/syntheticUsers.js';
 
 const logger = createChildLogger({ service: 'Auth' });
 
@@ -385,6 +385,18 @@ export function requireRole(...roles: Array<'admin' | 'user' | 'readonly'>) {
 }
 
 /**
+ * For routes with no permission check of their own (e.g. per-user preferences): an API key
+ * that holds only resource scopes may not use them.
+ */
+export function denyScopedKeys(req: Request, _res: Response, next: NextFunction): void {
+  if (req.authMethod === 'apikey' && req.apiKey && isScopedOnly(req.apiKey.permissions)) {
+    next(ApiError.forbidden('This API key is limited to specific scopes and cannot use this endpoint'));
+    return;
+  }
+  next();
+}
+
+/**
  * Account-management actions (minting API keys, changing the password or email,
  * revoking sessions) need a signed-in user, not an API key: otherwise a
  * read-only or expiring key could mint a broader, permanent one, or take over
@@ -417,9 +429,7 @@ export function requirePermission(...permissions: string[]) {
 
     // If using API key, check permissions
     if (req.apiKey) {
-      const hasPermission = permissions.some(
-        (p) => req.apiKey!.permissions.includes(p) || req.apiKey!.permissions.includes('*')
-      );
+      const hasPermission = permissions.some((p) => grantsPermission(req.apiKey!.permissions, p));
 
       if (!hasPermission) {
         next(ApiError.forbidden(`Required permission: ${permissions.join(' or ')}`));

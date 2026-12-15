@@ -43,6 +43,22 @@ const ROLE_PERMISSIONS: Record<string, { value: string; label: string; descripti
   ],
 };
 
+/** Resource scopes (mirror backend API_KEY_SCOPES). A key with only scopes reaches nothing else. */
+const API_KEY_SCOPES: { value: string; label: string; write: boolean }[] = [
+  { value: 'hostnames:read', label: 'Hostnames: explain why each name is published', write: false },
+  { value: 'records:read', label: 'DNS records: read', write: false },
+  { value: 'providers:read', label: 'Providers: list (names, zones; no credentials)', write: false },
+  { value: 'exclusions:read', label: 'Excluded hostnames: read', write: false },
+  { value: 'exclusions:write', label: 'Excluded hostnames: read and change', write: true },
+  { value: 'preserved:read', label: 'Preserved hostnames: read', write: false },
+  { value: 'preserved:write', label: 'Preserved hostnames: read and change', write: true },
+  { value: 'overrides:read', label: 'Hostname overrides: read', write: false },
+  { value: 'overrides:write', label: 'Hostname overrides: read and change', write: true },
+  { value: 'webhooks:read', label: 'Webhooks: read', write: false },
+  { value: 'webhooks:write', label: 'Webhooks: read and change', write: true },
+  { value: 'sync:write', label: 'Start a DNS sync', write: true },
+];
+
 function formatDate(date: string | undefined | null): string {
   if (!date) return 'Never';
   return new Date(date).toLocaleDateString(undefined, {
@@ -340,6 +356,31 @@ function ApiKeysSection() {
                 </p>
               )}
             </div>
+
+            {/* Scopes */}
+            <details className="rounded-lg border border-gray-200 dark:border-gray-700 p-3" open={selectedPerms.some((p) => p.includes(':'))}>
+              <summary className="text-sm font-medium text-gray-700 dark:text-gray-300 cursor-pointer">
+                Limit to specific scopes
+              </summary>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                For integrations: untick Read and Write above and tick only what the integration needs. The key then
+                reaches those endpoints and nothing else.
+              </p>
+              <div className="mt-2 grid gap-1">
+                {API_KEY_SCOPES.filter((scope) => !scope.write || userRole !== 'readonly').map((scope) => (
+                  <label key={scope.value} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={selectedPerms.includes(scope.value)}
+                      onChange={() => togglePerm(scope.value)}
+                      className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                    />
+                    <span>{scope.label}</span>
+                    <code className="text-xs text-gray-400">{scope.value}</code>
+                  </label>
+                ))}
+              </div>
+            </details>
 
             {/* Expiration */}
             <div>

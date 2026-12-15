@@ -385,6 +385,14 @@ exclusions as a setting moves the saved value into the list on first start.
 
 To see why a particular name is or isn't published, use `GET /api/v1/hostnames/<name>/explain`.
 
+## Scoped API Keys
+
+API keys can be limited to specific resources instead of broad read or write access, for
+integrations that should only manage exclusions or read results. Under **Profile → API Keys**, open
+**Limit to specific scopes** and tick only what is needed (for example `hostnames:read` and
+`exclusions:write`). Such a key can reach those endpoints and nothing else. See
+`docs/integration-api.md` for the full list.
+
 ## Security Features
 
 ### Provider Credentials at Rest

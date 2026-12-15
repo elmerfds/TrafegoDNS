@@ -9,6 +9,7 @@ import {
   requireRole,
   requireInteractiveSession,
   requirePermission,
+  denyScopedKeys,
   standardRateLimit,
   authRateLimit,
   auditMiddleware,
@@ -198,12 +199,12 @@ router.get('/auth/oidc/callback', authRateLimit, oidcCallback);
 const authRouter = Router();
 authRouter.post('/login', authRateLimit, login);
 authRouter.post('/logout', authenticate, logout);
-authRouter.get('/me', authenticate, getCurrentUser);
+authRouter.get('/me', authenticate, denyScopedKeys, getCurrentUser);
 authRouter.put('/profile', authenticate, requireInteractiveSession, auditMiddleware, updateProfile);
 authRouter.post('/api-keys', authenticate, requireInteractiveSession, auditMiddleware, createApiKeyHandler);
-authRouter.get('/api-keys', authenticate, listApiKeys);
+authRouter.get('/api-keys', authenticate, denyScopedKeys, listApiKeys);
 authRouter.delete('/api-keys/:id', authenticate, requireInteractiveSession, auditMiddleware, revokeApiKey);
-authRouter.get('/sessions', authenticate, listSessions);
+authRouter.get('/sessions', authenticate, denyScopedKeys, listSessions);
 authRouter.delete('/sessions/:id', authenticate, requireInteractiveSession, auditMiddleware, revokeSessionHandler);
 authRouter.post('/sessions/revoke-all', authenticate, requireInteractiveSession, auditMiddleware, revokeAllSessions);
 router.use('/auth', authRouter);
@@ -212,15 +213,15 @@ router.use('/auth', authRouter);
 const dnsRouter = Router();
 dnsRouter.use(authenticate);
 dnsRouter.use(auditMiddleware);
-dnsRouter.get('/records', requirePermission('read'), listRecords);
+dnsRouter.get('/records', requirePermission('read', 'records:read'), listRecords);
 dnsRouter.get('/records/export', requirePermission('read'), exportRecords);
-dnsRouter.get('/records/:id', requirePermission('read'), getRecord);
+dnsRouter.get('/records/:id', requirePermission('read', 'records:read'), getRecord);
 dnsRouter.post('/records', requirePermission('write'), createRecord);
 dnsRouter.post('/records/multi-create', requirePermission('write'), multiCreateRecord);
 dnsRouter.post('/records/import', requirePermission('write'), importRecords);
 dnsRouter.put('/records/:id', requirePermission('write'), updateRecord);
 dnsRouter.delete('/records/:id', requirePermission('write'), deleteRecord);
-dnsRouter.post('/records/sync', requirePermission('write'), syncRecords);
+dnsRouter.post('/records/sync', requirePermission('write', 'sync:write'), syncRecords);
 dnsRouter.post('/records/bulk-delete', requirePermission('write'), bulkDeleteRecords);
 dnsRouter.patch('/records/:id/managed', requirePermission('write'), toggleManaged);
 dnsRouter.patch('/records/:id/extend-grace', requirePermission('write'), extendGracePeriod);
@@ -229,9 +230,9 @@ router.use('/dns', dnsRouter);
 // Hostnames: what TrafegoDNS decided for each name in the last sync, and why (read-only)
 const hostnamesRouter = Router();
 hostnamesRouter.use(authenticate);
-hostnamesRouter.get('/', requirePermission('read'), listHostnames);
-hostnamesRouter.get('/:hostname/explain', requirePermission('read'), explainHostnameHandler);
-hostnamesRouter.post('/refresh', requirePermission('write'), refreshHostnames);
+hostnamesRouter.get('/', requirePermission('read', 'hostnames:read'), listHostnames);
+hostnamesRouter.get('/:hostname/explain', requirePermission('read', 'hostnames:read'), explainHostnameHandler);
+hostnamesRouter.post('/refresh', requirePermission('write', 'sync:write'), refreshHostnames);
 router.use('/hostnames', hostnamesRouter);
 
 // Providers routes
@@ -241,9 +242,10 @@ providersRouter.use(auditMiddleware);
 // Provider types - must be before /:id routes
 providersRouter.get('/types', requirePermission('read'), listProviderTypes);
 providersRouter.get('/types/:type', requirePermission('read'), getProviderType);
-providersRouter.get('/', requirePermission('read'), listProviders);
+providersRouter.get('/', requirePermission('read', 'providers:read'), listProviders);
 // Test credentials before creating (must be before /:id routes)
 providersRouter.post('/test', requireRole('admin'), testProviderCredentials);
+// Not providers:read: this returns masked credentials (with their last characters)
 providersRouter.get('/:id', requirePermission('read'), getProvider);
 providersRouter.post('/', requireRole('admin'), createProviderHandler);
 providersRouter.put('/:id', requireRole('admin'), updateProvider);
@@ -276,13 +278,13 @@ router.use('/tunnels', tunnelsRouter);
 const webhooksRouter = Router();
 webhooksRouter.use(authenticate);
 webhooksRouter.use(auditMiddleware);
-webhooksRouter.get('/', requirePermission('read'), listWebhooks);
-webhooksRouter.get('/:id', requirePermission('read'), getWebhook);
-webhooksRouter.post('/', requirePermission('write'), createWebhook);
-webhooksRouter.put('/:id', requirePermission('write'), updateWebhook);
-webhooksRouter.delete('/:id', requirePermission('write'), deleteWebhook);
-webhooksRouter.post('/:id/test', requirePermission('write'), testWebhook);
-webhooksRouter.get('/:id/deliveries', requirePermission('read'), getWebhookDeliveries);
+webhooksRouter.get('/', requirePermission('read', 'webhooks:read'), listWebhooks);
+webhooksRouter.get('/:id', requirePermission('read', 'webhooks:read'), getWebhook);
+webhooksRouter.post('/', requirePermission('write', 'webhooks:write'), createWebhook);
+webhooksRouter.put('/:id', requirePermission('write', 'webhooks:write'), updateWebhook);
+webhooksRouter.delete('/:id', requirePermission('write', 'webhooks:write'), deleteWebhook);
+webhooksRouter.post('/:id/test', requirePermission('write', 'webhooks:write'), testWebhook);
+webhooksRouter.get('/:id/deliveries', requirePermission('read', 'webhooks:read'), getWebhookDeliveries);
 router.use('/webhooks', webhooksRouter);
 
 // Users routes (admin only)
@@ -333,42 +335,43 @@ router.use('/security', securityRouter);
 const preservedRouter = Router();
 preservedRouter.use(authenticate);
 preservedRouter.use(auditMiddleware);
-preservedRouter.get('/', requirePermission('read'), listPreservedHostnames);
-preservedRouter.post('/', requirePermission('write'), createPreservedHostname);
-preservedRouter.post('/bulk-delete', requirePermission('write'), bulkDeletePreservedHostnames);
-preservedRouter.get('/:id', requirePermission('read'), getPreservedHostname);
-preservedRouter.put('/:id', requirePermission('write'), updatePreservedHostname);
-preservedRouter.delete('/:id', requirePermission('write'), deletePreservedHostname);
+preservedRouter.get('/', requirePermission('read', 'preserved:read'), listPreservedHostnames);
+preservedRouter.post('/', requirePermission('write', 'preserved:write'), createPreservedHostname);
+preservedRouter.post('/bulk-delete', requirePermission('write', 'preserved:write'), bulkDeletePreservedHostnames);
+preservedRouter.get('/:id', requirePermission('read', 'preserved:read'), getPreservedHostname);
+preservedRouter.put('/:id', requirePermission('write', 'preserved:write'), updatePreservedHostname);
+preservedRouter.delete('/:id', requirePermission('write', 'preserved:write'), deletePreservedHostname);
 router.use('/preserved-hostnames', preservedRouter);
 
 // Excluded Hostnames routes (names TrafegoDNS never creates, updates or deletes)
 const excludedRouter = Router();
 excludedRouter.use(authenticate);
 excludedRouter.use(auditMiddleware);
-excludedRouter.get('/', requirePermission('read'), listExcludedHostnames);
-excludedRouter.post('/', requirePermission('write'), createExcludedHostname);
-excludedRouter.delete('/unmigrated', requirePermission('write'), clearUnmigrated);
-excludedRouter.get('/:id', requirePermission('read'), getExcludedHostname);
-excludedRouter.put('/:id', requirePermission('write'), updateExcludedHostname);
-excludedRouter.delete('/:id', requirePermission('write'), deleteExcludedHostname);
+excludedRouter.get('/', requirePermission('read', 'exclusions:read'), listExcludedHostnames);
+excludedRouter.post('/', requirePermission('write', 'exclusions:write'), createExcludedHostname);
+excludedRouter.delete('/unmigrated', requirePermission('write', 'exclusions:write'), clearUnmigrated);
+excludedRouter.get('/:id', requirePermission('read', 'exclusions:read'), getExcludedHostname);
+excludedRouter.put('/:id', requirePermission('write', 'exclusions:write'), updateExcludedHostname);
+excludedRouter.delete('/:id', requirePermission('write', 'exclusions:write'), deleteExcludedHostname);
 router.use('/excluded-hostnames', excludedRouter);
 
 // Hostname Overrides routes (per-hostname settings that persist across syncs)
 const overridesRouter = Router();
 overridesRouter.use(authenticate);
 overridesRouter.use(auditMiddleware);
-overridesRouter.get('/', requirePermission('read'), listOverrides);
-overridesRouter.post('/', requirePermission('write'), createOverride);
-overridesRouter.post('/bulk-delete', requirePermission('write'), bulkDeleteOverrides);
-overridesRouter.post('/from-record', requirePermission('write'), createOverrideFromRecord);
-overridesRouter.get('/:id', requirePermission('read'), getOverride);
-overridesRouter.put('/:id', requirePermission('write'), updateOverride);
-overridesRouter.delete('/:id', requirePermission('write'), deleteOverride);
+overridesRouter.get('/', requirePermission('read', 'overrides:read'), listOverrides);
+overridesRouter.post('/', requirePermission('write', 'overrides:write'), createOverride);
+overridesRouter.post('/bulk-delete', requirePermission('write', 'overrides:write'), bulkDeleteOverrides);
+overridesRouter.post('/from-record', requirePermission('write', 'overrides:write'), createOverrideFromRecord);
+overridesRouter.get('/:id', requirePermission('read', 'overrides:read'), getOverride);
+overridesRouter.put('/:id', requirePermission('write', 'overrides:write'), updateOverride);
+overridesRouter.delete('/:id', requirePermission('write', 'overrides:write'), deleteOverride);
 router.use('/overrides', overridesRouter);
 
 // User Preferences routes (per-user UI settings like table columns, view options)
 const preferencesRouter = Router();
 preferencesRouter.use(authenticate);
+preferencesRouter.use(denyScopedKeys);
 preferencesRouter.get('/', listPreferences);
 preferencesRouter.get('/:key', getPreference);
 preferencesRouter.put('/:key', updatePreference);

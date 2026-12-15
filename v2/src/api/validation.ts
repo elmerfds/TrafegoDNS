@@ -2,6 +2,7 @@
  * API Validation Schemas
  * Zod schemas for request validation
  */
+import { API_KEY_PERMISSIONS } from '../core/syntheticUsers.js';
 import { z } from 'zod';
 
 /**
@@ -349,7 +350,11 @@ export const loginSchema = z.object({
 // API Key schemas
 export const createApiKeySchema = z.object({
   name: z.string().min(1).max(100),
-  permissions: z.array(z.string()).default(['read']),
+  permissions: z
+    .array(z.string().refine((p) => API_KEY_PERMISSIONS.includes(p), `Unknown permission. Use *, read, write or a scope (${API_KEY_PERMISSIONS.slice(3).join(', ')})`))
+    .min(1)
+    .max(API_KEY_PERMISSIONS.length)
+    .default(['read']),
   expiresAt: z.string().datetime().optional(),
 });
 
