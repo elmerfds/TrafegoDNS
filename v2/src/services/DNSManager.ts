@@ -870,6 +870,8 @@ export class DNSManager {
           });
         }
         trace.decision = summarizeTargets(trace.targets);
+        // A short name excluded only once expanded to an FQDN: name the pattern at hostname level
+        if (trace.decision === 'excluded' && !trace.pattern) trace.pattern = trace.targets[0]?.pattern;
       } catch (error) {
         this.stats.errors++;
         trace.decision = 'error';

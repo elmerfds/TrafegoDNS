@@ -12,6 +12,7 @@ afterEach(async () => {
   await h?.cleanup();
   h = undefined;
   delete process.env.DNS_DEFAULT_MANAGE;
+  delete process.env.DNS_ROUTING_MODE;
 });
 
 const explain = (name: string) => explainHostname(name, h!.manager.getLastSyncTrace(), h!.manager.getAllProviders());
@@ -51,6 +52,17 @@ describe('hostname explain', () => {
     expect(e.reason).toContain('*.home.example.com');
     expect(e.otherRecords).toHaveLength(1);
     expect(e.warnings.join(' ')).toMatch(/Excluded, but a record still exists at fake-p1/);
+  });
+
+  it('a short name excluded at its FQDN names the pattern', async () => {
+    h = await createDnsHarness({ env: { DNS_ROUTING_MODE: 'default-only' } });
+    await h.setSetting('excluded_hostnames', 'app.example.com');
+    await h.sync(['app']);
+    const e = await explain('app');
+    expect(e.decision).toBe('excluded');
+    expect(e.pattern).toBe('app.example.com');
+    expect(e.reason).toContain('app.example.com');
+    expect(e.reason).not.toContain('undefined');
   });
 
   it('no_provider: no zone matches', async () => {
