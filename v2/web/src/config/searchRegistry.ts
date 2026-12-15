@@ -253,6 +253,16 @@ const SETTINGS_ITEMS: SearchableItem[] = [
     settingsTab: 'dns',
     elementId: 'setting-dns_multi_provider_same_zone',
   },
+  {
+    id: 'setting-excluded_hostnames',
+    label: 'Excluded Hostnames',
+    description: 'Hostnames TrafegoDNS never creates, updates or deletes',
+    keywords: ['exclude', 'ignore', 'local', 'private', 'skip', 'internal'],
+    category: 'settings',
+    route: '/settings',
+    settingsTab: 'dns',
+    elementId: 'setting-excluded_hostnames',
+  },
 
   // Cleanup settings
   {

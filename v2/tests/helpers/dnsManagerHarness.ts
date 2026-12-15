@@ -33,7 +33,8 @@ export async function createDnsHarness(opts: { providers?: Array<{ id: string; z
   const { container, ServiceTokens } = await import('../../src/core/ServiceContainer.js');
   const db = initDatabase({ path: config.app.databasePath!, runMigrations: true });
   container.registerInstance(ServiceTokens.DATABASE, db);
-  const { getSettingsService } = await import('../../src/services/SettingsService.js');
+  const { getSettingsService, resetSettingsService } = await import('../../src/services/SettingsService.js');
+  resetSettingsService(); // fresh cache per harness: settings must not leak between tests
   const settings = getSettingsService();
   await settings.init();
   container.registerInstance(ServiceTokens.SETTINGS_SERVICE, settings);
