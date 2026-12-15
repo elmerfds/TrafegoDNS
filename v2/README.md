@@ -409,6 +409,16 @@ Configure webhooks to receive notifications for:
 | `system.sync.completed` | DNS sync completed |
 | `system.error` | System error occurred |
 
+### Verifying Webhooks
+
+When a webhook has a secret, each delivery is signed with HMAC-SHA256:
+
+- `X-Webhook-Signature-V2: t=<unix seconds>,sha256=<hex>` signs `"<t>.<raw body>"`. Recompute it,
+  compare in constant time, and reject deliveries whose `t` is older than your tolerance (for example
+  5 minutes). The body's `id` can also be used to drop duplicates.
+- `X-Webhook-Signature: sha256=<hex>` (and `X-Webhook-Signature-256`) sign the body only and are kept
+  for existing receivers; they do not protect against replay.
+
 ## Database Schema
 
 v2 uses SQLite with the following tables:

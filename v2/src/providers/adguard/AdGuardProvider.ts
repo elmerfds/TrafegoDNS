@@ -5,6 +5,7 @@
 import { DNSProvider, type ProviderCredentials, type ProviderInfo } from '../base/DNSProvider.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordUpdateInput, DNSRecordType, ProviderSettingsData } from '../../types/index.js';
 import { fetchWithTimeout } from '../../utils/fetchWithTimeout.js';
+import { warnIfCleartextToPublicHost } from '../../utils/insecureTransport.js';
 
 export interface AdGuardProviderCredentials extends ProviderCredentials {
   url: string;
@@ -50,6 +51,7 @@ export class AdGuardProvider extends DNSProvider {
       url = `http://${url}`;
     }
     this.baseUrl = url.replace(/\/$/, '');
+    warnIfCleartextToPublicHost(this.baseUrl, this.logger);
 
     this.username = credentials.username;
     this.password = credentials.password;

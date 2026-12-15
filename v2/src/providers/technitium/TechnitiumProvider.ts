@@ -5,6 +5,7 @@
 import { DNSProvider, type ProviderCredentials, type ProviderInfo } from '../base/DNSProvider.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordUpdateInput, DNSRecordType, ProviderSettingsData } from '../../types/index.js';
 import { fetchWithTimeout } from '../../utils/fetchWithTimeout.js';
+import { warnIfCleartextToPublicHost } from '../../utils/insecureTransport.js';
 
 export interface TechnitiumProviderCredentials extends ProviderCredentials {
   url: string;
@@ -70,6 +71,7 @@ export class TechnitiumProvider extends DNSProvider {
       url = `http://${url}`;
     }
     this.baseUrl = url.replace(/\/$/, '');
+    warnIfCleartextToPublicHost(this.baseUrl, this.logger);
 
     // Auto-detect auth method if not specified
     // If apiToken is provided, use token auth; otherwise use session
@@ -155,7 +157,7 @@ export class TechnitiumProvider extends DNSProvider {
     try {
       const token = await this.getAuthToken();
       // Use listZone=true to get ALL records in the zone, not just the apex
-      const url = `${this.baseUrl}/api/zones/records/get?token=${token}&domain=${this.zoneName}&zone=${this.zoneName}&listZone=true`;
+      const url = `${this.baseUrl}/api/zones/records/get?token=${encodeURIComponent(token)}&domain=${encodeURIComponent(this.zoneName)}&zone=${encodeURIComponent(this.zoneName)}&listZone=true`;
 
       const response = await fetchWithTimeout(url);
       const data = (await response.json()) as TechnitiumResponse<{ records: TechnitiumRecord[] }>;
@@ -249,7 +251,7 @@ export class TechnitiumProvider extends DNSProvider {
     const token = await this.getAuthToken();
     const params = this.buildRecordParams(input);
 
-    const url = `${this.baseUrl}/api/zones/records/add?token=${token}&zone=${this.zoneName}&${params}`;
+    const url = `${this.baseUrl}/api/zones/records/add?token=${encodeURIComponent(token)}&zone=${encodeURIComponent(this.zoneName)}&${params}`;
 
     this.logger.debug({ name: input.name, type: input.type }, 'Creating DNS record');
 
@@ -377,7 +379,7 @@ export class TechnitiumProvider extends DNSProvider {
         break;
     }
 
-    const url = `${this.baseUrl}/api/zones/records/delete?token=${token}&zone=${this.zoneName}&${params.toString()}`;
+    const url = `${this.baseUrl}/api/zones/records/delete?token=${encodeURIComponent(token)}&zone=${encodeURIComponent(this.zoneName)}&${params.toString()}`;
 
     this.logger.debug({ name: record.name, type: record.type }, 'Deleting DNS record');
 
@@ -460,10 +462,13 @@ export class TechnitiumProvider extends DNSProvider {
       return;
     }
 
-    // Session authentication
-    const url = `${this.baseUrl}/api/user/login?user=${encodeURIComponent(this.username!)}&pass=${encodeURIComponent(this.password!)}`;
-
-    const response = await fetchWithTimeout(url, { method: 'POST' });
+    // Session authentication. Technitium accepts API parameters as a POST form body;
+    // send the password there so it never appears in a URL (proxy/server access logs).
+    const response = await fetchWithTimeout(`${this.baseUrl}/api/user/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ user: this.username!, pass: this.password! }).toString(),
+    });
     const data = (await response.json()) as TechnitiumResponse<{ token: string }>;
 
     if (data.status !== 'ok' || !data.response?.token) {
@@ -497,7 +502,7 @@ export class TechnitiumProvider extends DNSProvider {
    */
   private async listZones(): Promise<string[]> {
     const token = await this.getAuthToken();
-    const url = `${this.baseUrl}/api/zones/list?token=${token}`;
+    const url = `${this.baseUrl}/api/zones/list?token=${encodeURIComponent(token)}`;
 
     const response = await fetchWithTimeout(url);
     const data = (await response.json()) as TechnitiumResponse<{ zones: Array<{ name: string }> }>;
