@@ -25,9 +25,13 @@ export interface PaginatedResponse<T> {
   };
 }
 
+/**
+ * The browser authenticates with the httpOnly `token` cookie set at login, which page
+ * scripts cannot read. The JWT is deliberately not kept in JS or localStorage, so an
+ * XSS bug could not steal a reusable token.
+ */
 class ApiClient {
   private client: AxiosInstance;
-  private token: string | null = null;
   private _authDisabled: boolean = false;
 
   constructor() {
@@ -35,16 +39,10 @@ class ApiClient {
       baseURL: API_BASE_URL,
       headers: {
         'Content-Type': 'application/json',
+        // Required by the API for cookie-authenticated writes (CSRF defence)
+        'X-Requested-With': 'XMLHttpRequest',
       },
       withCredentials: true,
-    });
-
-    // Request interceptor to add auth token
-    this.client.interceptors.request.use((config) => {
-      if (this.token) {
-        config.headers.Authorization = `Bearer ${this.token}`;
-      }
-      return config;
     });
 
     // Response interceptor for error handling
@@ -52,36 +50,18 @@ class ApiClient {
       (response) => response,
       (error: AxiosError<ApiResponse<unknown>>) => {
         if (error.response?.status === 401 && !this._authDisabled) {
-          this.token = null;
-          localStorage.removeItem('token');
           window.dispatchEvent(new CustomEvent('auth:logout'));
         }
         return Promise.reject(error);
       }
     );
 
-    // Load token from localStorage
-    const storedToken = localStorage.getItem('token');
-    if (storedToken) {
-      this.token = storedToken;
-    }
+    // Remove tokens persisted by earlier versions
+    localStorage.removeItem('token');
   }
 
   setAuthDisabled(disabled: boolean) {
     this._authDisabled = disabled;
-  }
-
-  setToken(token: string | null) {
-    this.token = token;
-    if (token) {
-      localStorage.setItem('token', token);
-    } else {
-      localStorage.removeItem('token');
-    }
-  }
-
-  getToken(): string | null {
-    return this.token;
   }
 
   // Generic request methods

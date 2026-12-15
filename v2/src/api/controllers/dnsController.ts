@@ -16,6 +16,8 @@ import {
   dnsRecordFilterSchema,
   toggleManagedSchema,
   extendGraceSchema,
+  importRecordsSchema,
+  importRecordSchema,
 } from '../validation.js';
 import type { DNSManager } from '../../services/DNSManager.js';
 
@@ -752,10 +754,13 @@ export const exportRecords = asyncHandler(async (req: Request, res: Response) =>
       const row = headers.map((h) => {
         const value = record[h as keyof typeof record];
         if (value === null || value === undefined) return '';
-        if (typeof value === 'string' && (value.includes(',') || value.includes('"') || value.includes('\n'))) {
-          return `"${value.replace(/"/g, '""')}"`;
+        if (typeof value !== 'string') return String(value);
+        // Neutralise spreadsheet formulas (CSV injection): record content can come from labels
+        const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+        if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== value) {
+          return `"${safe.replace(/"/g, '""')}"`;
         }
-        return String(value);
+        return safe;
       });
       csvRows.push(row.join(','));
     }
@@ -783,35 +788,16 @@ export const exportRecords = asyncHandler(async (req: Request, res: Response) =>
  * Accepts JSON array of records and creates them in the specified provider
  */
 export const importRecords = asyncHandler(async (req: Request, res: Response) => {
-  const { records: inputRecords, providerId, skipDuplicates = true, dryRun = false } = req.body as {
-    records: Array<{
-      hostname: string;
-      type: string;
-      content: string;
-      ttl?: number;
-      proxied?: boolean;
-      priority?: number;
-      weight?: number;
-      port?: number;
-      flags?: number;
-      tag?: string;
-    }>;
-    providerId: string;
-    skipDuplicates?: boolean;
-    dryRun?: boolean;
-  };
+  const { records: rawRecords, providerId, skipDuplicates, dryRun } = importRecordsSchema.parse(req.body);
 
-  if (!inputRecords || !Array.isArray(inputRecords)) {
-    throw ApiError.badRequest('Records array is required');
-  }
-
-  if (!providerId) {
-    throw ApiError.badRequest('Provider ID is required');
-  }
-
-  if (inputRecords.length > 500) {
-    throw ApiError.badRequest('Cannot import more than 500 records at once');
-  }
+  // Rows that fail validation are reported per record below, like other per-row errors
+  // Exports write null for empty fields: drop them so an export re-imports cleanly
+  const dropNulls = (raw: unknown) =>
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== null))
+      : raw;
+  const parsedRows = rawRecords.map((raw) => importRecordSchema.safeParse(dropNulls(raw)));
+  const inputRecords = parsedRows.map((r, i) => (r.success ? r.data : (rawRecords[i] as Record<string, unknown>)));
 
   // Get DNS manager and provider
   const dnsManager = container.resolveSync<DNSManager>(ServiceTokens.DNS_MANAGER);
@@ -834,20 +820,23 @@ export const importRecords = asyncHandler(async (req: Request, res: Response) =>
   // Refresh provider cache
   await provider.getRecordsFromCache(true);
 
-  for (const record of inputRecords) {
-    // Validate required fields
-    if (!record.hostname || !record.type || !record.content) {
+  for (const [index, parsed] of parsedRows.entries()) {
+    if (!parsed.success) {
+      const raw = (inputRecords[index] ?? {}) as Record<string, unknown>;
+      const label = (v: unknown) => (typeof v === 'string' ? v.slice(0, 255) : 'unknown');
+      const reason = parsed.error.issues.map((i) => `${i.path.join('.') || 'record'}: ${i.message}`).join('; ');
       results.failed++;
-      results.errors.push({ hostname: record.hostname ?? 'unknown', error: 'Missing required fields (hostname, type, content)' });
+      results.errors.push({ hostname: label(raw.hostname), error: reason });
       results.preview.push({
-        hostname: record.hostname ?? 'unknown',
-        type: record.type ?? 'unknown',
-        content: record.content ?? 'unknown',
+        hostname: label(raw.hostname),
+        type: label(raw.type),
+        content: label(raw.content),
         action: 'error',
-        reason: 'Missing required fields',
+        reason,
       });
       continue;
     }
+    const record = parsed.data;
 
     // Check if record already exists
     const existing = provider.findRecordInCache(record.type as any, record.hostname);

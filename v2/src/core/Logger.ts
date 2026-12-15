@@ -214,6 +214,17 @@ function createLogger(options: LoggerOptions = defaultOptions): pino.Logger {
       err: pino.stdSerializers.err,
       error: pino.stdSerializers.err,
     },
+    // Defence in depth: a secret passed in a log object never reaches stdout or the UI log buffer
+    redact: {
+      paths: [
+        'password', '*.password', 'currentPassword', '*.currentPassword', 'passwordHash', '*.passwordHash',
+        'token', '*.token', 'apiToken', '*.apiToken', 'apiKey', '*.apiKey', 'secret', '*.secret',
+        'keySecret', '*.keySecret', 'clientSecret', '*.clientSecret', 'credentials', '*.credentials',
+        'secretAccessKey', '*.secretAccessKey', 'authorization', '*.authorization',
+        'headers.authorization', 'headers.cookie', 'headers["x-api-key"]',
+      ],
+      censor: '[REDACTED]',
+    },
   };
 
   if (options.pretty) {

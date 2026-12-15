@@ -101,17 +101,39 @@ export const dnsRecordTypeSchema = z.enum([
 export const createDnsRecordSchema = z.object({
   type: dnsRecordTypeSchema,
   name: z.string().min(1).max(255),
-  content: z.string().min(1),
+  content: z.string().min(1).max(4096),
   ttl: z.number().int().positive().default(1),
   proxied: z.boolean().optional(),
   priority: z.number().int().nonnegative().optional(),
   weight: z.number().int().nonnegative().optional(),
   port: z.number().int().positive().optional(),
   flags: z.number().int().nonnegative().optional(),
-  tag: z.string().optional(),
+  tag: z.string().max(255).optional(),
   comment: z.string().max(500).optional(),
   providerId: z.string().uuid().optional(), // Optional: uses default provider if not specified
   preserved: z.boolean().optional(), // Also add hostname to preserved list (protects from cleanup)
+});
+
+// Record import: the envelope is validated strictly; each record is checked on its own
+// so one bad row is reported instead of failing the whole import
+export const importRecordSchema = z.object({
+  hostname: z.string().min(1).max(255),
+  type: dnsRecordTypeSchema,
+  content: z.string().min(1).max(4096),
+  ttl: z.number().int().positive().optional(),
+  proxied: z.boolean().optional(),
+  priority: z.number().int().nonnegative().optional(),
+  weight: z.number().int().nonnegative().optional(),
+  port: z.number().int().positive().optional(),
+  flags: z.number().int().nonnegative().optional(),
+  tag: z.string().max(255).optional(),
+});
+
+export const importRecordsSchema = z.object({
+  records: z.array(z.unknown()).max(500, 'Cannot import more than 500 records at once'),
+  providerId: z.string().min(1, 'Provider ID is required'),
+  skipDuplicates: z.boolean().default(true),
+  dryRun: z.boolean().default(false),
 });
 
 // Multi-provider record creation schema

@@ -306,8 +306,15 @@ export class RFC2136Provider extends DNSProvider {
     return lines;
   }
 
+  /** Remove the TSIG secret from any text that may reach logs, API errors or the UI */
+  private redactSecret(text: string): string {
+    if (!this.keySecret) return text;
+    return text.split(this.keySecret).join('[REDACTED]');
+  }
+
   private execNsupdate(commands: string): Promise<string> {
-    this.logger.debug({ commands }, 'Executing nsupdate');
+    // Never log the script itself: its key line carries the TSIG secret
+    this.logger.debug({ lines: commands.split('\n').length }, 'Executing nsupdate');
     return new Promise((resolve, reject) => {
       const proc = spawn('nsupdate', [], { timeout: 30000 });
       let stdout = '';
@@ -319,18 +326,18 @@ export class RFC2136Provider extends DNSProvider {
       proc.on('close', (code) => {
         if (code === 0) {
           if (stderr.trim()) {
-            this.logger.debug({ stderr }, 'nsupdate stderr');
+            this.logger.debug({ stderr: this.redactSecret(stderr) }, 'nsupdate stderr');
           }
           resolve(stdout);
         } else {
-          const msg = stderr.trim() || `nsupdate exited with code ${code}`;
-          this.logger.error({ error: msg, commands }, 'nsupdate failed');
+          const msg = this.redactSecret(stderr.trim()) || `nsupdate exited with code ${code}`;
+          this.logger.error({ error: msg }, 'nsupdate failed');
           reject(new Error(`nsupdate failed: ${msg}`));
         }
       });
 
       proc.on('error', (err) => {
-        reject(new Error(`nsupdate failed: ${err.message}`));
+        reject(new Error(`nsupdate failed: ${this.redactSecret(err.message)}`));
       });
 
       proc.stdin.write(commands + '\n');
@@ -346,13 +353,14 @@ export class RFC2136Provider extends DNSProvider {
       fullArgs.push('-y', `${this.keyAlgorithm}:${this.keyName}:${this.keySecret}`);
     }
 
-    this.logger.debug({ args: fullArgs }, 'Executing dig');
+    this.logger.debug({ args }, 'Executing dig'); // fullArgs would include the TSIG secret
     try {
       const { stdout } = await execFileAsync('dig', fullArgs, { timeout: 30000 });
       return stdout;
     } catch (error: unknown) {
       const err = error as { stderr?: string; message?: string };
-      const msg = err.stderr?.trim() || err.message || String(error);
+      // Node's "Command failed: dig ... -y alg:name:SECRET" message embeds the argv
+      const msg = this.redactSecret(err.stderr?.trim() || err.message || String(error));
       throw new Error(`dig failed: ${msg}`);
     }
   }

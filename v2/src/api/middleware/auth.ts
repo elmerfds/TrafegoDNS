@@ -286,7 +286,18 @@ export function authenticate(
   // Check for JWT in Authorization header or cookie
   const authHeader = req.headers.authorization;
   const tokenCookie = req.cookies?.token as string | undefined;
-  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : tokenCookie;
+  const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
+  const token = bearer ?? tokenCookie;
+
+  // CSRF: a cookie is sent automatically, so a cookie-authenticated write must also carry
+  // a header that a cross-origin page cannot set without a CORS preflight (which fails).
+  // SameSite=strict alone does not cover sibling subdomains.
+  if (!bearer && tokenCookie && !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) {
+    if (req.headers['x-requested-with'] !== 'XMLHttpRequest') {
+      next(ApiError.forbidden('Missing X-Requested-With header'));
+      return;
+    }
+  }
 
   if (token) {
     verifyToken(token)

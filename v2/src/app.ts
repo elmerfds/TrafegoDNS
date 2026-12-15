@@ -61,7 +61,7 @@ export function createApp(options: AppOptions = {}): Express {
     origin: corsOrigin ? corsOrigin.split(',').map(o => o.trim()) : false,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Requested-With'],
     maxAge: 86400, // 24 hours preflight cache
   }));
 
@@ -71,8 +71,9 @@ export function createApp(options: AppOptions = {}): Express {
   // JSON body parser
   app.use(express.json({ limit: '1mb' })); // largest legitimate body is a ~700KB avatar data URI
 
-  // URL encoded body parser
-  app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+  // No urlencoded parser: the API is JSON-only. Without it, a cross-origin HTML form
+  // (e.g. from a compromised sibling subdomain that SameSite=strict does not stop)
+  // cannot supply a request body.
 
   // Request logging middleware
   app.use((req: Request, _res: Response, next: NextFunction) => {

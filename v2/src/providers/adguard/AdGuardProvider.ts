@@ -4,6 +4,7 @@
  */
 import { DNSProvider, type ProviderCredentials, type ProviderInfo } from '../base/DNSProvider.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordUpdateInput, DNSRecordType, ProviderSettingsData } from '../../types/index.js';
+import { fetchWithTimeout } from '../../utils/fetchWithTimeout.js';
 
 export interface AdGuardProviderCredentials extends ProviderCredentials {
   url: string;
@@ -111,7 +112,7 @@ export class AdGuardProvider extends DNSProvider {
 
   async testConnection(): Promise<boolean> {
     try {
-      const response = await fetch(`${this.baseUrl}/control/status`, {
+      const response = await fetchWithTimeout(`${this.baseUrl}/control/status`, {
         method: 'GET',
         headers: this.getAuthHeaders(),
       });
@@ -130,7 +131,7 @@ export class AdGuardProvider extends DNSProvider {
     this.logger.debug('Refreshing DNS record cache');
 
     try {
-      const response = await fetch(`${this.baseUrl}/control/rewrite/list`, {
+      const response = await fetchWithTimeout(`${this.baseUrl}/control/rewrite/list`, {
         method: 'GET',
         headers: this.getAuthHeaders(),
       });
@@ -204,7 +205,7 @@ export class AdGuardProvider extends DNSProvider {
     this.logger.debug({ name: input.name, type: input.type }, 'Creating DNS rewrite');
 
     try {
-      const response = await fetch(`${this.baseUrl}/control/rewrite/add`, {
+      const response = await fetchWithTimeout(`${this.baseUrl}/control/rewrite/add`, {
         method: 'POST',
         headers: this.getAuthHeaders(),
         body: JSON.stringify(body),
@@ -266,7 +267,7 @@ export class AdGuardProvider extends DNSProvider {
     );
 
     try {
-      const response = await fetch(`${this.baseUrl}/control/rewrite/update`, {
+      const response = await fetchWithTimeout(`${this.baseUrl}/control/rewrite/update`, {
         method: 'PUT',
         headers: this.getAuthHeaders(),
         body: JSON.stringify({ target, update }),
@@ -312,7 +313,7 @@ export class AdGuardProvider extends DNSProvider {
     this.logger.debug({ name: existing.name, type: existing.type }, 'Deleting DNS rewrite');
 
     try {
-      const response = await fetch(`${this.baseUrl}/control/rewrite/delete`, {
+      const response = await fetchWithTimeout(`${this.baseUrl}/control/rewrite/delete`, {
         method: 'POST',
         headers: this.getAuthHeaders(),
         body: JSON.stringify(body),

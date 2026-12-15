@@ -32,7 +32,7 @@ const navigation: NavItem[] = [
   { name: 'Webhooks', href: '/webhooks', icon: Webhook },
   { name: 'Settings', href: '/settings', icon: Settings },
   { name: 'Users', href: '/users', icon: Users, adminOnly: true },
-  { name: 'Logs', href: '/logs', icon: FileText },
+  { name: 'Logs', href: '/logs', icon: FileText, adminOnly: true },
   { name: 'API Reference', href: '/api-docs', icon: BookOpen },
 ];
 

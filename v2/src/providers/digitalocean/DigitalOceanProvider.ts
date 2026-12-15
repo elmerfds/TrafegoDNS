@@ -3,6 +3,7 @@
  */
 import { DNSProvider, type ProviderCredentials, type ProviderInfo, type BatchResult } from '../base/DNSProvider.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordUpdateInput, DNSRecordType, ProviderSettingsData } from '../../types/index.js';
+import { fetchWithTimeout } from '../../utils/fetchWithTimeout.js';
 
 export interface DigitalOceanProviderCredentials extends ProviderCredentials {
   apiToken: string;
@@ -364,7 +365,7 @@ export class DigitalOceanProvider extends DNSProvider {
   ): Promise<DOResponse<DODNSRecord> & { domain?: { name: string } }> {
     const url = `${this.baseUrl}${endpoint}`;
 
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       ...options,
       headers: {
         Authorization: `Bearer ${this.apiToken}`,

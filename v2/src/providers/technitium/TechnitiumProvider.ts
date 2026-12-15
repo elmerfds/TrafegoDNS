@@ -4,6 +4,7 @@
  */
 import { DNSProvider, type ProviderCredentials, type ProviderInfo } from '../base/DNSProvider.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordUpdateInput, DNSRecordType, ProviderSettingsData } from '../../types/index.js';
+import { fetchWithTimeout } from '../../utils/fetchWithTimeout.js';
 
 export interface TechnitiumProviderCredentials extends ProviderCredentials {
   url: string;
@@ -156,7 +157,7 @@ export class TechnitiumProvider extends DNSProvider {
       // Use listZone=true to get ALL records in the zone, not just the apex
       const url = `${this.baseUrl}/api/zones/records/get?token=${token}&domain=${this.zoneName}&zone=${this.zoneName}&listZone=true`;
 
-      const response = await fetch(url);
+      const response = await fetchWithTimeout(url);
       const data = (await response.json()) as TechnitiumResponse<{ records: TechnitiumRecord[] }>;
 
       if (data.status !== 'ok') {
@@ -253,7 +254,7 @@ export class TechnitiumProvider extends DNSProvider {
     this.logger.debug({ name: input.name, type: input.type }, 'Creating DNS record');
 
     try {
-      const response = await fetch(url, { method: 'POST' });
+      const response = await fetchWithTimeout(url, { method: 'POST' });
       const data = (await response.json()) as TechnitiumResponse<unknown>;
 
       if (data.status !== 'ok') {
@@ -381,7 +382,7 @@ export class TechnitiumProvider extends DNSProvider {
     this.logger.debug({ name: record.name, type: record.type }, 'Deleting DNS record');
 
     try {
-      const response = await fetch(url, { method: 'POST' });
+      const response = await fetchWithTimeout(url, { method: 'POST' });
       const data = (await response.json()) as TechnitiumResponse<unknown>;
 
       if (data.status !== 'ok') {
@@ -462,7 +463,7 @@ export class TechnitiumProvider extends DNSProvider {
     // Session authentication
     const url = `${this.baseUrl}/api/user/login?user=${encodeURIComponent(this.username!)}&pass=${encodeURIComponent(this.password!)}`;
 
-    const response = await fetch(url, { method: 'POST' });
+    const response = await fetchWithTimeout(url, { method: 'POST' });
     const data = (await response.json()) as TechnitiumResponse<{ token: string }>;
 
     if (data.status !== 'ok' || !data.response?.token) {
@@ -498,7 +499,7 @@ export class TechnitiumProvider extends DNSProvider {
     const token = await this.getAuthToken();
     const url = `${this.baseUrl}/api/zones/list?token=${token}`;
 
-    const response = await fetch(url);
+    const response = await fetchWithTimeout(url);
     const data = (await response.json()) as TechnitiumResponse<{ zones: Array<{ name: string }> }>;
 
     if (data.status !== 'ok') {
