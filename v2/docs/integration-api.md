@@ -79,8 +79,12 @@ TrafegoDNS wants (the `publish` targets of `explain`).
   addresses in `PUBLIC_DNS_RESOLVERS` (default `1.1.1.1,8.8.8.8`). With DoH,
   `PUBLIC_DNS_RESOLVERS` takes `https://` URLs. At most 4 are used.
 - Each record type is judged on its own lookup, so a failing TXT lookup cannot hide a good A
-  answer. Results are cached for 30 seconds, concurrent requests share one lookup, and a sync
-  that creates, updates or deletes a record for the name clears its cache entry.
+  answer. A DoH answer that is malformed, larger than 64 KB or redirected counts as a failed
+  lookup for that resolver.
+- Results are cached for 30 seconds per name, wanted records and provider public flags.
+  Concurrent requests share one lookup. A sync that creates, updates or deletes a record for
+  the name clears its entry, and a lookup already running at that moment is not cached.
+  Changing a provider's `publicDns` clears the whole cache.
 
 Only names TrafegoDNS knows are checked: a name with no trace and no record on file returns 404,
 so this is not an open lookup service. Returns 400 for wildcards or invalid names, and 503

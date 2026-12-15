@@ -22,6 +22,8 @@ import type { HostnameExplanation, ExplainedProvider } from './HostnameExplainer
 export const DEFAULT_DOH_RESOLVERS = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'];
 export const DEFAULT_UDP_RESOLVERS = ['1.1.1.1', '8.8.8.8'];
 const QUERY_TIMEOUT_MS = 3000;
+/** A DoH answer larger than this is refused (real answers for one name are a few KB at most). */
+const MAX_DOH_BODY_BYTES = 64 * 1024;
 const CACHE_TTL_MS = 30_000;
 const CACHE_MAX = 500;
 
@@ -118,18 +120,63 @@ export function publicResolvers(
 const norm = (s: string): string => s.trim().toLowerCase().replace(/\.$/, '');
 const TYPE_CODES: Record<number, QueryType> = { 1: 'A', 28: 'AAAA', 5: 'CNAME', 16: 'TXT' };
 
+interface DohAnswer { name: string; type: number; TTL: number; data: string }
+
+/** Read at most `max` bytes of a response body; null when it is larger. */
+async function readCapped(res: Awaited<ReturnType<typeof fetchWithTimeout>>, max: number): Promise<string | null> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** The answer section when the body has the expected shape, otherwise null. */
+function parseDoh(text: string): { Status: number; Answer: DohAnswer[] } | null {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof body !== 'object' || body === null) return null;
+  const { Status, Answer } = body as { Status?: unknown; Answer?: unknown };
+  if (typeof Status !== 'number') return null;
+  if (Answer === undefined) return { Status, Answer: [] };
+  if (!Array.isArray(Answer)) return null;
+  const ok = Answer.every((a: unknown) => {
+    const x = a as Partial<DohAnswer> | null;
+    return typeof x === 'object' && x !== null && typeof x.name === 'string' && typeof x.type === 'number'
+      && typeof x.TTL === 'number' && typeof x.data === 'string';
+  });
+  return ok ? { Status, Answer: Answer as DohAnswer[] } : null;
+}
+
 /** DNS over HTTPS, JSON format (Cloudflare and Google both serve it). */
 export const dohLookup: Lookup = async (server, name, type) => {
   try {
     const url = new URL(server);
     url.searchParams.set('name', name);
     url.searchParams.set('type', type);
-    const res = await fetchWithTimeout(url, { headers: { accept: 'application/dns-json' } }, QUERY_TIMEOUT_MS);
+    const res = await fetchWithTimeout(url, { headers: { accept: 'application/dns-json' }, redirect: 'error' }, QUERY_TIMEOUT_MS);
     if (!res.ok) return { status: 'error', cname: null, values: [], error: `HTTP ${res.status}` };
-    const body = (await res.json()) as { Status?: number; Answer?: Array<{ name: string; type: number; TTL: number; data: string }> };
+    const text = await readCapped(res, MAX_DOH_BODY_BYTES);
+    if (text === null) return { status: 'error', cname: null, values: [], error: 'response too large' };
+    const body = parseDoh(text);
+    if (!body) return { status: 'error', cname: null, values: [], error: 'malformed response' };
     if (body.Status === 3) return { status: 'nxdomain', cname: null, values: [] };
     if (body.Status !== 0) return { status: 'error', cname: null, values: [], error: `DNS status ${body.Status}` };
-    const answers = body.Answer ?? [];
+    const answers = body.Answer;
     const first = answers.find((a) => TYPE_CODES[a.type] === 'CNAME' && norm(a.name) === norm(name));
     const values = answers
       .filter((a) => TYPE_CODES[a.type] === type)
@@ -169,19 +216,32 @@ export const udpLookup: Lookup = async (server, name, type) => {
 
 let lookupOverride: Lookup | null = null;
 const cache = new Map<string, { at: number; names: Set<string>; report: PublicDnsReport }>();
-const inflight = new Map<string, Promise<PublicDnsReport>>();
+const inflight = new Map<string, { names: Set<string>; promise: Promise<PublicDnsReport> }>();
+/** Bumped when a name's records change, so a lookup that started earlier is not cached. */
+const generation = new Map<string, number>();
+const genOf = (n: string): number => generation.get(n) ?? 0;
 
 /** Tests replace the lookup; production uses DoH or UDP per PUBLIC_DNS_TRANSPORT. */
 export function setLookup(lookup: Lookup | null): void {
   lookupOverride = lookup;
   cache.clear();
   inflight.clear();
+  generation.clear();
 }
 
 /** Forget cached results that cover this name (called when a sync changes its records). */
 export function invalidatePublicDns(name: string): void {
   const n = norm(name);
+  generation.set(n, genOf(n) + 1);
+  if (generation.size > CACHE_MAX * 4) generation.clear(); // bounded; a reset only skips caching once
   for (const [key, entry] of cache) if (entry.names.has(n)) cache.delete(key);
+  for (const [key, entry] of inflight) if (entry.names.has(n)) inflight.delete(key);
+}
+
+/** Forget every cached result (a provider's public/internal setting changed). */
+export function clearPublicDnsCache(): void {
+  cache.clear();
+  inflight.clear();
 }
 
 for (const type of [EventTypes.DNS_RECORD_CREATED, EventTypes.DNS_RECORD_UPDATED, EventTypes.DNS_RECORD_DELETED]) {
@@ -277,22 +337,29 @@ function reasonFor(c: Pick<PublicComparison, 'provider' | 'fqdn' | 'wanted' | 'v
  */
 export async function checkPublicDns(explanation: HostnameExplanation, resolvers: string[]): Promise<PublicDnsReport> {
   const transport = publicTransport();
-  const key = `${norm(explanation.hostname)}|${transport}|${resolvers.join(',')}`;
+  // The key covers what is compared: wanted records and each provider's public flag
+  const wanted = explanation.targets
+    .filter((t) => t.decision === 'publish' && t.expected)
+    .map((t) => [t.provider.id, t.provider.public, norm(t.fqdn), t.expected!.type, t.expected!.content, t.expected!.proxied ?? null]);
+  const key = JSON.stringify([norm(explanation.hostname), transport, resolvers, wanted]);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.report;
   const running = inflight.get(key);
-  if (running) return running;
-  const p = run(explanation, resolvers, transport).then((report) => {
+  if (running) return running.promise;
+  const names = new Set([norm(explanation.hostname), ...explanation.targets.map((t) => norm(t.fqdn))]);
+  const started = new Map([...names].map((n) => [n, genOf(n)]));
+  const promise = run(explanation, resolvers, transport).then((report) => {
+    // A record changed while this ran: the answer may be stale, so do not keep it
+    if ([...started].some(([n, g]) => genOf(n) !== g)) return report;
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
-    const names = new Set([norm(explanation.hostname), ...report.comparisons.map((c) => norm(c.fqdn))]);
     cache.set(key, { at: Date.now(), names, report });
     return report;
   });
-  inflight.set(key, p);
+  inflight.set(key, { names, promise });
   try {
-    return await p;
+    return await promise;
   } finally {
-    inflight.delete(key);
+    if (inflight.get(key)?.promise === promise) inflight.delete(key);
   }
 }
 

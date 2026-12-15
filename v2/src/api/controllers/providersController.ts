@@ -15,6 +15,7 @@ import { getAllProviderTypes, getProviderTypeInfo } from '../../providers/provid
 import type { ProviderType } from '../../types/index.js';
 import { encryptCredentials, decryptCredentials } from '../../utils/credentialCrypto.js';
 import { providerIsPublic } from '../../services/publicDnsProviders.js';
+import { clearPublicDnsCache } from '../../services/PublicDnsCheck.js';
 
 /**
  * Get all available provider types with their features
@@ -310,6 +311,7 @@ export const updateProvider = asyncHandler(async (req: Request, res: Response) =
   if (input.isDefault !== undefined) updateData.isDefault = input.isDefault;
   if (input.enabled !== undefined) updateData.enabled = input.enabled;
   if (input.publicDns !== undefined) updateData.publicDns = input.publicDns;
+  if (input.publicDns !== undefined && input.publicDns !== existing.publicDns) clearPublicDnsCache();
 
   await db.update(providers).set(updateData).where(eq(providers.id, id));
 

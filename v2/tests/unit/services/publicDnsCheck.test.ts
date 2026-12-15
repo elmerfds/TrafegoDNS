@@ -185,9 +185,37 @@ describe('checkPublicDns', () => {
   });
 });
 
+describe('cache safety', () => {
+  it('does not cache a lookup that was running when the name\'s records changed', async () => {
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const inner = fake({ [R[0]!]: { 'g.example.com': { A: ['203.0.113.2'] } } }, calls);
+    setLookup(async (...a) => { await gate; return inner(...a); });
+    const e = explanation('g.example.com', [target('g.example.com', { type: 'A', content: '203.0.113.2' })]);
+    const first = checkPublicDns(e, [R[0]!]);
+    invalidatePublicDns('g.example.com');
+    release();
+    await first;
+    await checkPublicDns(e, [R[0]!]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a different wanted record or public flag is a different cache entry', async () => {
+    const calls: string[] = [];
+    setLookup(fake({ [R[0]!]: { 'k.example.com': { A: ['203.0.113.2'] } } }, calls));
+    const a = await checkPublicDns(explanation('k.example.com', [target('k.example.com', { type: 'A', content: '203.0.113.2' })]), [R[0]!]);
+    const b = await checkPublicDns(explanation('k.example.com', [target('k.example.com', { type: 'A', content: '203.0.113.9' })]), [R[0]!]);
+    const c = await checkPublicDns(explanation('k.example.com', [target('k.example.com', { type: 'A', content: '203.0.113.2' }, { public: false })]), [R[0]!]);
+    expect([a.verdict, b.verdict, c.verdict]).toEqual(['matches', 'differs', 'not_applicable']);
+  });
+});
+
 describe('dohLookup', () => {
   const respond = (body: unknown, ok = true) =>
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok, status: ok ? 200 : 502, json: async () => body } as Response);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: ok ? 200 : 502 })
+    );
 
   it('asks with the dns-json format and reads a CNAME chain', async () => {
     const spy = respond({ Status: 0, Answer: [
@@ -199,6 +227,18 @@ describe('dohLookup', () => {
     const [url, init] = spy.mock.calls[0]! as [URL, RequestInit];
     expect(String(url)).toBe('https://cloudflare-dns.com/dns-query?name=www.example.com&type=A');
     expect((init.headers as Record<string, string>).accept).toBe('application/dns-json');
+    expect(init.redirect).toBe('error');
+  });
+
+  it('treats malformed or oversized answers as errors instead of throwing', async () => {
+    respond({ Status: 0, Answer: [{ name: 'a.example.com', type: 1, TTL: 60, data: 42 }] });
+    expect(await dohLookup('https://x.example/q', 'a.example.com', 'A')).toMatchObject({ status: 'error', error: 'malformed response' });
+    respond({ Status: 0, Answer: 'nope' });
+    expect((await dohLookup('https://x.example/q', 'a.example.com', 'A')).status).toBe('error');
+    respond('not json');
+    expect((await dohLookup('https://x.example/q', 'a.example.com', 'A')).status).toBe('error');
+    respond({ Status: 0, Answer: [{ name: 'a.example.com', type: 16, TTL: 60, data: 'x'.repeat(70 * 1024) }] });
+    expect(await dohLookup('https://x.example/q', 'a.example.com', 'TXT')).toMatchObject({ status: 'error', error: 'response too large' });
   });
 
   it('maps NXDOMAIN, SERVFAIL, HTTP errors and quoted TXT', async () => {
