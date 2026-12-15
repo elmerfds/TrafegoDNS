@@ -196,6 +196,7 @@ npm start
 | `POLL_INTERVAL` | Monitor poll interval (ms) | `60000` |
 | `CLEANUP_ORPHANED` | Enable orphan cleanup | `false` |
 | `CLEANUP_GRACE_PERIOD` | Grace period (minutes) | `15` |
+| `PUBLIC_DNS_RESOLVERS` | Public resolvers the "what the internet sees" check asks, comma separated IP addresses. `off` turns the check off | `1.1.1.1,8.8.8.8` |
 
 ### Docker
 

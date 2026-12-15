@@ -60,6 +60,52 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
 }
 ```
 
+### `GET /hostnames/:hostname/public`
+
+Permission: `read`. What public DNS answers for the name right now, compared with the records
+TrafegoDNS wants (the `publish` targets of `explain`). TrafegoDNS asks the resolvers in
+`PUBLIC_DNS_RESOLVERS` (default `1.1.1.1,8.8.8.8`) directly and caches the result for 30 seconds.
+
+Only names TrafegoDNS knows are checked: a name with no trace and no record on file returns 404,
+so this is not an open lookup service. Returns 400 for wildcards or invalid names, and 503
+`PUBLIC_CHECK_DISABLED` when `PUBLIC_DNS_RESOLVERS=off`.
+
+```jsonc
+{
+  "hostname": "photos.example.com",
+  "checkedAt": "2026-12-15T18:00:08.000Z",
+  "verdict": "differs",                       // the worst comparison verdict, see below
+  "reason": "TrafegoDNS wants CNAME home.example.com at cloudflare, but public DNS answers A 203.0.113.24. …",
+  "resolvers": [                              // the raw answer for :hostname from each resolver
+    { "resolver": "1.1.1.1", "status": "answered",   // answered | not_found | error
+      "cname": null, "addresses": [{ "type": "A", "address": "203.0.113.24", "ttl": 300 }], "txt": [] }
+  ],
+  "comparisons": [
+    {
+      "provider": Provider,
+      "fqdn": "photos.example.com",
+      "wanted": { "type": "CNAME", "content": "home.example.com", "proxied": false },
+      "verdict": "differs",
+      "differences": ["type"],                // type | content, only when verdict is differs
+      "answered": ["A 203.0.113.24"],
+      "reason": "…"                           // a plain sentence for people
+    }
+  ]
+}
+```
+
+Verdicts:
+
+| Verdict | Meaning |
+|---|---|
+| `matches` | Public DNS answers with what TrafegoDNS wants |
+| `differs` | Public DNS answers with something else: changed at the provider, or a change not spread yet |
+| `not_found` | Public DNS has no answer. Expected for providers that are not public DNS (internal resolvers) |
+| `proxied` | The record is proxied, so the answer is the provider's own addresses and only its presence is checked |
+| `cannot_check` | A CNAME flattened at the zone apex, a record type that is not compared (A, AAAA, CNAME and TXT are), or no publish target while public DNS still answers |
+| `mixed` | The resolvers disagree, usually while a change spreads |
+| `unknown` | No resolver answered in time |
+
 `Record`:
 
 ```jsonc
@@ -222,7 +268,7 @@ Keys cannot create keys.
 
 | scope | endpoints |
 |---|---|
-| `hostnames:read` | `GET /hostnames`, `GET /hostnames/:hostname/explain` |
+| `hostnames:read` | `GET /hostnames`, `GET /hostnames/:hostname/explain`, `GET /hostnames/:hostname/public` |
 | `records:read` | `GET /dns/records`, `GET /dns/records/:id` |
 | `providers:read` | `GET /providers` (id, name, type, enabled, zone; no credentials or connection URLs) |
 | `exclusions:read` / `exclusions:write` | `/excluded-hostnames` |

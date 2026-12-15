@@ -91,3 +91,44 @@ describe('POST /hostnames/refresh', () => {
     expect(res.body.data).toEqual({ lastSyncAt: '2026-01-02T00:00:00.000Z', refreshed: true });
   });
 });
+
+describe('GET /hostnames/:hostname/public', () => {
+  const answering = () => ({
+    setServers: () => {},
+    resolveCname: async () => { throw Object.assign(new Error('nf'), { code: 'ENODATA' }); },
+    resolve4: async () => [{ address: '192.0.2.1', ttl: 60 }],
+    resolve6: async () => { throw Object.assign(new Error('nf'), { code: 'ENODATA' }); },
+    resolveTxt: async () => { throw Object.assign(new Error('nf'), { code: 'ENODATA' }); },
+  });
+
+  it('compares public DNS with what TrafegoDNS wants', async () => {
+    const { setResolverFactory } = await import('../../../src/services/PublicDnsCheck.js');
+    setResolverFactory(answering);
+    try {
+      expect((await request(ctx.app).get('/api/v1/hostnames/app.example.com/public')).status).toBe(401);
+      const res = await request(ctx.app).get('/api/v1/hostnames/app.example.com/public').set(auth());
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ hostname: 'app.example.com', verdict: 'matches' });
+      expect(res.body.data.comparisons[0].answered).toEqual(['A 192.0.2.1']);
+    } finally {
+      setResolverFactory(null);
+    }
+  });
+
+  it('refuses names TrafegoDNS does not know', async () => {
+    const res = await request(ctx.app).get('/api/v1/hostnames/random.example.org/public').set(auth());
+    expect(res.status).toBe(404);
+    expect((await request(ctx.app).get(`/api/v1/hostnames/${encodeURIComponent('*.example.com')}/public`).set(auth())).status).toBe(400);
+  });
+
+  it('answers 503 when the check is turned off', async () => {
+    process.env.PUBLIC_DNS_RESOLVERS = 'off';
+    try {
+      const res = await request(ctx.app).get('/api/v1/hostnames/app.example.com/public').set(auth());
+      expect(res.status).toBe(503);
+      expect(res.body.error?.code ?? res.body.code).toBe('PUBLIC_CHECK_DISABLED');
+    } finally {
+      delete process.env.PUBLIC_DNS_RESOLVERS;
+    }
+  });
+});
