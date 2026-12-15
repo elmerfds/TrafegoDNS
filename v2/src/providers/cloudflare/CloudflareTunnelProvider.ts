@@ -114,8 +114,8 @@ export class CloudflareTunnelProvider extends BaseTunnelProvider {
     await this.client.addIngressRule(externalTunnelId, cfRule);
   }
 
-  async removeRoute(externalTunnelId: string, hostname: string): Promise<void> {
-    await this.client.removeIngressRule(externalTunnelId, hostname);
+  async removeRoute(externalTunnelId: string, hostname: string, match?: { path?: string | null; service?: string }): Promise<void> {
+    await this.client.removeIngressRule(externalTunnelId, hostname, match);
   }
 
   async getRouteConfig(externalTunnelId: string): Promise<TunnelRouteConfig | null> {
@@ -166,8 +166,8 @@ export class CloudflareTunnelProvider extends BaseTunnelProvider {
     };
   }
 
-  async cleanupRouteDns(hostname: string): Promise<void> {
-    await this.client.removeTunnelCNAME(hostname);
+  async cleanupRouteDns(hostname: string, externalTunnelId?: string): Promise<void> {
+    await this.client.removeTunnelCNAME(hostname, externalTunnelId);
   }
 
   // --- Internal helpers ---

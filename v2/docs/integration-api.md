@@ -56,6 +56,9 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
     "override": { "id": "…", "hostname": "grafana.example.com" }  // or null
   },
   "cleanup": { "enabled": true, "gracePeriodMinutes": 15, "removeForbidden": false },
+  "tunnelRemoval": [                          // pending removal of tunnel routes for this name
+    { "hostname": "app.example.com", "pattern": "*.example.com", "since": "…", "removeAt": "…" }
+  ],
   "removedByRule": [                          // removed because a rule forbade the provider (latest per provider and type)
     { "provider": Provider, "fqdn": "nas.example.com", "type": "A", "pattern": "nas.example.com",
       "removedAt": "…", "message": "Removed from cloudflare at … because of rule nas.example.com." }
@@ -81,7 +84,8 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
   "removal": {                    // null unless removal is pending because a rule forbids this provider
     "pattern": "nas.example.com", // the rule
     "since": "…",                 // first seen forbidden
-    "removeAt": "…"               // since + grace period
+    "removeAt": "…",              // since + grace period
+    "keptBecause": null           // or why it is kept for now (no record yet at an allowed provider)
   }
 }
 ```
@@ -207,21 +211,40 @@ The explain endpoint warns about it, and its `reason` says the name still resolv
 **Removing forbidden records (optional).** With the `remove_forbidden_records` setting on
 (environment `REMOVE_FORBIDDEN_RECORDS=true`, default off), TrafegoDNS removes such a record
 after the cleanup grace period (`cleanup_grace_period`, default 15 minutes), counted from the
-sync that first saw it forbidden:
+sync that first saw it forbidden. Every check below must hold; when one does not, the record is
+kept, so a mistake can keep a record but never delete one it should not:
 
-- Only records TrafegoDNS created from a monitor (source `traefik` or `direct`, ownership
-  `created` or unset), and tunnel routes it created from labels (the ingress rule and its CNAME).
-  Never adopted, released or hand-made records (API, UI, managed hostnames), manual tunnel
-  routes, preserved hostnames or globally excluded names.
-- The first sync that sees it forbidden marks it and sends `dns.record.orphaned` with
-  `reason: "forbidden_by_rule"`, `pattern` and `removeAt`. A sync after `removeAt` removes it and
-  sends `dns.record.deleted` with the same reason and pattern; the removal is in the audit log.
-- If the rule is removed in the meantime, or no longer forbids that provider, or the setting is
-  turned off, the mark is cleared and nothing is deleted. If a different rule takes over, the
-  grace period starts again (and a new `dns.record.orphaned` is sent).
-- Explain shows a pending removal as `record.removal` (`pattern`, `since`, `removeAt`) with a
-  warning saying when it goes, and a done one under `removedByRule` with a plain `message`.
-  `cleanup.removeForbidden` says whether the setting is on.
+- **Its own records only.** Records TrafegoDNS created from a monitor (source `traefik` or
+  `direct`, ownership `created` or unset), and tunnel routes it created from labels. Never
+  adopted, released or hand-made records (API, UI, managed hostnames), manual tunnel routes,
+  preserved hostnames or globally excluded names.
+- **Valid rules only.** A rule whose stored provider list cannot be read still publishes
+  nowhere (fail closed) but never causes a removal, and while one matches a name nothing is
+  removed for that name. Explain warns about it.
+- **Never the last record.** The name must be published, with a successful write in the last
+  sync, at another provider the rules allow and that is loaded. Otherwise the record is kept,
+  its mark is held, and explain says why (`record.removal.keptBecause`). A tunnel-routed name
+  kept off the tunnel's provider is published nowhere else, so its route is kept.
+- **Provider loaded.** No timer runs while the record's provider is not loaded. A mark made
+  before it was unloaded is dropped and starts again (with a new event) when it is back.
+- **Safety cap.** At most `remove_forbidden_max_per_sync` removals per sync (environment
+  `REMOVE_FORBIDDEN_MAX_PER_SYNC`; 0, the default, means max(5, 10% of managed records)). When
+  more are due, none are removed that sync, and one `system.error` webhook is sent
+  (`source: "remove_forbidden_records"`), repeated only when the situation changes.
+- **Edits restart the clock.** The mark is tied to the pattern and provider lists of every rule
+  matching the name, so editing a rule restarts the grace period (with a new event). Removing
+  the rule, or turning the setting off, clears the mark and nothing is deleted.
+
+Tunnel routes: only the ingress entry with TrafegoDNS's hostname, path and service is removed,
+and only the CNAME pointing at that tunnel's id.
+
+Events: the first sync that marks a record sends `dns.record.orphaned` with
+`reason: "forbidden_by_rule"`, `pattern` and `removeAt`; the removal sends `dns.record.deleted`
+with the same reason and pattern (tunnel routes: `source.kind: "tunnel"`, the CNAME as record).
+Removals are in the audit log. Explain shows a pending record removal as `record.removal`
+(`pattern`, `since`, `removeAt`, `keptBecause`), a pending tunnel route removal under
+`tunnelRemoval`, and a done one under `removedByRule` with a plain `message`.
+`cleanup.removeForbidden` says whether the setting is on.
 
 The setting is global; rules have no per-rule switch.
 

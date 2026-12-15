@@ -48,7 +48,8 @@ export class AuditService {
         name: data.record.name,
         type: data.record.type,
         providerId: data.providerId,
-        reason: data.reason ?? 'orphan_cleanup',
+        // orphan cleanup keeps its original audit string
+        reason: !data.reason || data.reason === 'orphan_cleanup' ? 'orphaned-cleanup' : data.reason,
         ...(data.pattern ? { pattern: data.pattern } : {}),
       });
     });

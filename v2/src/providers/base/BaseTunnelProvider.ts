@@ -131,7 +131,8 @@ export abstract class BaseTunnelProvider {
 
   // --- Route operations ---
   abstract addRoute(externalTunnelId: string, route: TunnelRoute): Promise<void>;
-  abstract removeRoute(externalTunnelId: string, hostname: string): Promise<void>;
+  /** With match, only the entry with that path and service is removed (not every route for the hostname). */
+  abstract removeRoute(externalTunnelId: string, hostname: string, match?: { path?: string | null; service?: string }): Promise<void>;
   abstract getRouteConfig(externalTunnelId: string): Promise<TunnelRouteConfig | null>;
   abstract deployRouteConfig(externalTunnelId: string, config: TunnelRouteConfig): Promise<void>;
 
@@ -148,9 +149,10 @@ export abstract class BaseTunnelProvider {
   /**
    * Cleanup DNS records associated with a route.
    * Only available when capabilities.managedDns === true.
-   * Called by TunnelManager during orphan cleanup.
+   * Called by TunnelManager during orphan cleanup. With externalTunnelId, only DNS pointing at
+   * that tunnel is removed.
    */
-  async cleanupRouteDns(_hostname: string): Promise<void> {
+  async cleanupRouteDns(_hostname: string, _externalTunnelId?: string): Promise<void> {
     // No-op by default; providers that manage DNS (e.g., Cloudflare CNAME) override this
   }
 

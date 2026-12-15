@@ -60,6 +60,7 @@ export const dnsRecords = sqliteTable('dns_records', {
   // when it was first seen as forbidden, and the rule pattern that forbids it
   forbiddenAt: integer('forbidden_at', { mode: 'timestamp' }),
   forbiddenBy: text('forbidden_by'),
+  forbiddenKey: text('forbidden_key'), // changes when the rule is edited, restarting the grace period
   lastSyncedAt: integer('last_synced_at', { mode: 'timestamp' }),
   ...timestamps,
 });
@@ -96,6 +97,7 @@ export const tunnelIngressRules = sqliteTable('tunnel_ingress_rules', {
   // Pending removal because a provider rule forbids the tunnel's provider (remove_forbidden_records on)
   forbiddenAt: integer('forbidden_at', { mode: 'timestamp' }),
   forbiddenBy: text('forbidden_by'),
+  forbiddenKey: text('forbidden_key'),
   ...timestamps,
 });
 

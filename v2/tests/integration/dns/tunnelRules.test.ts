@@ -34,7 +34,7 @@ async function withTunnels(zones: Array<{ id: string; zone: string }>): Promise<
     cleanupOrphanedIngressRules: async (_active: Set<string>, _grace: number, isExcluded: (n: string) => boolean) => {
       fake.isExcluded = isExcluded;
     },
-    handleForbiddenRoutes: async () => {},
+    removeAutoRoute: async () => null,
   } as never);
   return fake;
 }
