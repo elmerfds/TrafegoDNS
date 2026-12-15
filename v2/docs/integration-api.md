@@ -235,8 +235,11 @@ kept, so a mistake can keep a record but never delete one it should not:
   matching the name, so editing a rule restarts the grace period (with a new event). Removing
   the rule, or turning the setting off, clears the mark and nothing is deleted.
 
-Tunnel routes: only the ingress entry with TrafegoDNS's hostname, path and service is removed,
-and only the CNAME pointing at that tunnel's id.
+Tunnel routes: only the ingress entry with TrafegoDNS's hostname, path and service is removed.
+The CNAME pointing at that tunnel's id is shared by every route for the name, so it is removed
+only when no other entry for the name remains, in TrafegoDNS or in the tunnel's own config
+(a manual `/admin` route, an entry added in the Cloudflare dashboard), and kept when the config
+cannot be read.
 
 Events: the first sync that marks a record sends `dns.record.orphaned` with
 `reason: "forbidden_by_rule"`, `pattern` and `removeAt`; the removal sends `dns.record.deleted`

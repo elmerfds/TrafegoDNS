@@ -767,7 +767,7 @@ export class TunnelManager {
    * hostname, path and service, and only the CNAME pointing at its tunnel. DNSManager decides when
    * (see forbiddenRemoval.ts). Returns the removed CNAME target, or null when nothing was removed.
    */
-  async removeAutoRoute(ruleId: string): Promise<{ hostname: string; cname: string } | null> {
+  async removeAutoRoute(ruleId: string): Promise<{ hostname: string; cname: string; cnameKept: boolean } | null> {
     if (!this.tunnelProvider) return null;
     const db = getDatabase();
     const [rule] = await db.select().from(tunnelIngressRules).where(eq(tunnelIngressRules.id, ruleId)).limit(1);
@@ -775,10 +775,26 @@ export class TunnelManager {
     const [tunnelRecord] = await db.select().from(tunnels).where(eq(tunnels.id, rule.tunnelId)).limit(1);
     if (!tunnelRecord) return null;
     await this.tunnelProvider.removeRoute(tunnelRecord.tunnelId, rule.hostname, { path: rule.path ?? null, service: rule.service });
-    await this.tunnelProvider.cleanupRouteDns(rule.hostname, tunnelRecord.tunnelId);
     await db.delete(tunnelIngressRules).where(eq(tunnelIngressRules.id, rule.id));
-    this.logger.info({ hostname: rule.hostname, tunnel: tunnelRecord.name }, 'Removed tunnel route');
-    return { hostname: rule.hostname, cname: `${tunnelRecord.tunnelId}.cfargotunnel.com` };
+
+    // The CNAME is shared by every route for the hostname: keep it while any other entry
+    // (another path, a manual or dashboard-added route) still uses it, or when that is unknown.
+    const host = rule.hostname.toLowerCase();
+    const others = await db.select({ hostname: tunnelIngressRules.hostname }).from(tunnelIngressRules)
+      .where(eq(tunnelIngressRules.tunnelId, rule.tunnelId));
+    let stillUsed = others.some((o) => o.hostname.toLowerCase() === host);
+    if (!stillUsed) {
+      try {
+        const remote = await this.tunnelProvider.getRouteConfig(tunnelRecord.tunnelId);
+        stillUsed = remote === null || remote.routes.some((r) => r.hostname?.toLowerCase() === host);
+      } catch (error) {
+        this.logger.warn({ error, hostname: rule.hostname }, 'Could not read the tunnel config; keeping the tunnel CNAME');
+        stillUsed = true;
+      }
+    }
+    if (!stillUsed) await this.tunnelProvider.cleanupRouteDns(rule.hostname, tunnelRecord.tunnelId);
+    this.logger.info({ hostname: rule.hostname, tunnel: tunnelRecord.name, cnameKept: stillUsed }, 'Removed tunnel route');
+    return { hostname: rule.hostname, cname: `${tunnelRecord.tunnelId}.cfargotunnel.com`, cnameKept: stillUsed };
   }
 
   /**

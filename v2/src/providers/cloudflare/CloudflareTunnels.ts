@@ -342,8 +342,9 @@ export class CloudflareTunnels {
 
       // Remove the rule
       // With match, only the entry for that exact route (path and service) goes
+      const host = hostname.toLowerCase();
       const isTarget = (r: TunnelIngressRule): boolean =>
-        r.hostname === hostname &&
+        r.hostname?.toLowerCase() === host &&
         (!match ||
           ((r.path ?? null) === (match.path ?? null) && (match.service === undefined || r.service === match.service)));
       const newIngress = ingress.filter((r) => !isTarget(r));

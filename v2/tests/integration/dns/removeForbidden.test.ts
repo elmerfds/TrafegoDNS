@@ -302,12 +302,13 @@ describe('tunnel routes', () => {
 });
 
 describe('TunnelManager.removeAutoRoute', () => {
-  it('removes only the matching ingress entry and the CNAME pointing at its own tunnel, never hand-made routes', async () => {
+  async function setup(rows: Array<{ id: string; hostname: string; path?: string; source: 'auto' | 'api' }>, remote: Array<{ hostname: string }> | null | 'fail') {
     h = await createDnsHarness({ providers: [{ id: 'cf', zone: 'example.com' }] });
     const now = new Date();
     await h.db.insert(tunnels).values({ id: 't1', providerId: 'cf', tunnelId: 'abc', name: 'home', createdAt: now, updatedAt: now });
-    await h.db.insert(tunnelIngressRules).values({ id: 'r1', tunnelId: 't1', hostname: 'app.example.com', service: 'http://app:80', path: '/api', source: 'auto', createdAt: now, updatedAt: now });
-    await h.db.insert(tunnelIngressRules).values({ id: 'r2', tunnelId: 't1', hostname: 'hand.example.com', service: 'http://h:80', source: 'api', createdAt: now, updatedAt: now });
+    for (const r of rows) {
+      await h.db.insert(tunnelIngressRules).values({ id: r.id, tunnelId: 't1', hostname: r.hostname, service: 'http://app:80', path: r.path ?? null, source: r.source, createdAt: now, updatedAt: now });
+    }
     const calls: unknown[] = [];
     const tm = new TunnelManager({} as never);
     Object.assign(tm as unknown as Record<string, unknown>, {
@@ -315,14 +316,45 @@ describe('TunnelManager.removeAutoRoute', () => {
       tunnelProvider: {
         removeRoute: async (...a: unknown[]) => { calls.push(['route', ...a]); },
         cleanupRouteDns: async (...a: unknown[]) => { calls.push(['dns', ...a]); },
+        getRouteConfig: async () => {
+          if (remote === 'fail') throw new Error('api down');
+          return remote === null ? null : { routes: remote.map((r) => ({ ...r, service: 'http://x:80' })) };
+        },
       },
     });
+    return { tm, calls };
+  }
+
+  it('removes only the matching entry, and the CNAME when nothing else uses it; never hand-made routes', async () => {
+    const { tm, calls } = await setup([
+      { id: 'r1', hostname: 'app.example.com', path: '/api', source: 'auto' },
+      { id: 'r2', hostname: 'hand.example.com', source: 'api' },
+    ], [{ hostname: 'hand.example.com' }]);
     expect(await tm.removeAutoRoute('r2')).toBeNull();
-    expect(await tm.removeAutoRoute('r1')).toEqual({ hostname: 'app.example.com', cname: 'abc.cfargotunnel.com' });
+    expect(await tm.removeAutoRoute('r1')).toEqual({ hostname: 'app.example.com', cname: 'abc.cfargotunnel.com', cnameKept: false });
     expect(calls).toEqual([
       ['route', 'abc', 'app.example.com', { path: '/api', service: 'http://app:80' }],
       ['dns', 'app.example.com', 'abc'],
     ]);
-    expect((await h.db.select().from(tunnelIngressRules)).map((r) => r.id)).toEqual(['r2']);
+    expect((await h!.db.select().from(tunnelIngressRules)).map((r) => r.id)).toEqual(['r2']);
+  });
+
+  it('keeps the shared CNAME while a manual /admin route for the same name remains', async () => {
+    const { tm, calls } = await setup([
+      { id: 'r1', hostname: 'app.example.com', source: 'auto' },
+      { id: 'r2', hostname: 'App.example.com', path: '/admin', source: 'api' },
+    ], [{ hostname: 'app.example.com' }]);
+    expect(await tm.removeAutoRoute('r1')).toMatchObject({ cnameKept: true });
+    expect(calls.filter((c) => (c as string[])[0] === 'dns')).toEqual([]);
+  });
+
+  it('keeps the CNAME while a dashboard-added entry for the name remains, or when the config cannot be read', async () => {
+    for (const remote of [[{ hostname: 'APP.example.com' }], null, 'fail'] as const) {
+      const { tm, calls } = await setup([{ id: 'r1', hostname: 'app.example.com', source: 'auto' }], remote as never);
+      expect(await tm.removeAutoRoute('r1')).toMatchObject({ cnameKept: true });
+      expect(calls.filter((c) => (c as string[])[0] === 'dns')).toEqual([]);
+      await h!.cleanup();
+      h = undefined;
+    }
   });
 });
