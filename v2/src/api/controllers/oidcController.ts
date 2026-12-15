@@ -5,16 +5,14 @@
 import type { Request, Response } from 'express';
 import { container, ServiceTokens } from '../../core/ServiceContainer.js';
 import { OIDCService } from '../../services/OIDCService.js';
-import { generateToken } from '../middleware/auth.js';
+import { generateToken, JWT_EXPIRES_IN_SECONDS } from '../middleware/auth.js';
+import { sessionCookieOptions } from './authController.js';
 import { setAuditContext } from '../middleware/index.js';
 import { getConfig } from '../../config/ConfigManager.js';
 import { createChildLogger } from '../../core/Logger.js';
 import { sessionService } from '../../services/SessionService.js';
 import { securityLogService } from '../../services/SecurityLogService.js';
 import { getClientIp } from '../requestUtils.js';
-
-/** JWT expiration in seconds (mirrors auth.ts constant) */
-const JWT_EXPIRES_IN_SECONDS = parseInt(process.env.JWT_EXPIRES_IN_SECONDS ?? '86400', 10);
 
 const logger = createChildLogger({ service: 'OIDCController' });
 
@@ -140,13 +138,7 @@ export async function oidcCallback(req: Request, res: Response): Promise<void> {
     });
 
     // Set JWT cookie — restrict to /api/ path to avoid sending token with static asset requests
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: isSecureContext(),
-      sameSite: 'strict',
-      maxAge: 24 * 60 * 60 * 1000, // 24 hours
-      path: '/api/',
-    });
+    res.cookie('token', token, sessionCookieOptions(isSecureContext()));
 
     // Audit log
     setAuditContext(req, {

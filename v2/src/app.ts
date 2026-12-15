@@ -38,7 +38,7 @@ export function createApp(options: AppOptions = {}): Express {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"], // Required for some SPA frameworks
+        scriptSrc: ["'self'"], // the Vite build has no inline scripts; keep it that way
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'https:'],
         connectSrc: ["'self'"],
@@ -69,16 +69,17 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(cookieParser());
 
   // JSON body parser
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '1mb' })); // largest legitimate body is a ~700KB avatar data URI
 
   // URL encoded body parser
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 
   // Request logging middleware
   app.use((req: Request, _res: Response, next: NextFunction) => {
     logger.debug({
       method: req.method,
-      url: req.url,
+      // path only: query strings can carry secrets (e.g. the OIDC authorization code)
+      path: req.path,
       ip: req.ip,
     }, 'Request received');
     next();

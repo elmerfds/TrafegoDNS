@@ -312,6 +312,13 @@ export const updateUserSchema = z.object({
   { message: 'At least one field must be provided' }
 );
 
+export const updateProfileSchema = z.object({
+  email: z.string().email().max(254).optional(),
+  password: z.string().optional(),
+  currentPassword: z.string().max(128).optional(),
+  avatar: z.string().max(700000, 'Avatar image too large (max 500KB)').nullable().optional(),
+}).strict();
+
 export const loginSchema = z.object({
   username: z.string().min(1),
   password: z.string().min(1),

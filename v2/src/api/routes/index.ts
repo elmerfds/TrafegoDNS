@@ -7,6 +7,7 @@ import {
   authenticate,
   optionalAuthenticate,
   requireRole,
+  requireInteractiveSession,
   requirePermission,
   standardRateLimit,
   authRateLimit,
@@ -187,13 +188,13 @@ const authRouter = Router();
 authRouter.post('/login', authRateLimit, login);
 authRouter.post('/logout', authenticate, logout);
 authRouter.get('/me', authenticate, getCurrentUser);
-authRouter.put('/profile', authenticate, auditMiddleware, updateProfile);
-authRouter.post('/api-keys', authenticate, createApiKeyHandler);
+authRouter.put('/profile', authenticate, requireInteractiveSession, auditMiddleware, updateProfile);
+authRouter.post('/api-keys', authenticate, requireInteractiveSession, auditMiddleware, createApiKeyHandler);
 authRouter.get('/api-keys', authenticate, listApiKeys);
-authRouter.delete('/api-keys/:id', authenticate, revokeApiKey);
+authRouter.delete('/api-keys/:id', authenticate, requireInteractiveSession, auditMiddleware, revokeApiKey);
 authRouter.get('/sessions', authenticate, listSessions);
-authRouter.delete('/sessions/:id', authenticate, auditMiddleware, revokeSessionHandler);
-authRouter.post('/sessions/revoke-all', authenticate, auditMiddleware, revokeAllSessions);
+authRouter.delete('/sessions/:id', authenticate, requireInteractiveSession, auditMiddleware, revokeSessionHandler);
+authRouter.post('/sessions/revoke-all', authenticate, requireInteractiveSession, auditMiddleware, revokeAllSessions);
 router.use('/auth', authRouter);
 
 // DNS Records routes

@@ -99,6 +99,7 @@ export const authApi = {
   async updateProfile(data: {
     email?: string;
     password?: string;
+    currentPassword?: string;
     avatar?: string | null;
   }): Promise<User> {
     return apiClient.put<User>('/auth/profile', data);

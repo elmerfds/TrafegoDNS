@@ -13,6 +13,8 @@ export {
   optionalAuthenticate,
   requireRole,
   requirePermission,
+  requireInteractiveSession,
+  JWT_EXPIRES_IN_SECONDS,
   generateApiKey,
   generateToken,
   verifyToken,

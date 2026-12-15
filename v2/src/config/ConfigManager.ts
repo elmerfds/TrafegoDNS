@@ -263,6 +263,16 @@ export class ConfigManager {
       const parseGroups = (val: string | undefined): string[] =>
         val ? val.split(',').map((g) => g.trim()).filter(Boolean) : [];
 
+      // An unrecognised OIDC_DEFAULT_ROLE fails closed to readonly instead of being stored as-is
+      const rawDefaultRole = (getEnv('OIDC_DEFAULT_ROLE', 'user') ?? 'user').trim().toLowerCase();
+      const validRoles = ['admin', 'user', 'readonly'] as const;
+      const defaultRole = (validRoles as readonly string[]).includes(rawDefaultRole)
+        ? (rawDefaultRole as (typeof validRoles)[number])
+        : 'readonly';
+      if (defaultRole !== rawDefaultRole) {
+        logger.error({ value: rawDefaultRole }, 'Invalid OIDC_DEFAULT_ROLE (use admin, user or readonly); using readonly');
+      }
+
       this._oidc = {
         issuerUrl,
         clientId,
@@ -272,7 +282,7 @@ export class ConfigManager {
         allowLocalLogin: getEnvBool('OIDC_ALLOW_LOCAL_LOGIN', false),
         autoCreateUsers: getEnvBool('OIDC_AUTO_CREATE_USERS', true),
         linkExistingByEmail: getEnvBool('OIDC_LINK_EXISTING_BY_EMAIL', false),
-        defaultRole: (getEnv('OIDC_DEFAULT_ROLE', 'user') as 'admin' | 'user' | 'readonly') ?? 'user',
+        defaultRole,
         groupClaim: getEnv('OIDC_GROUP_CLAIM', 'groups') ?? 'groups',
         adminGroups: parseGroups(getEnv('OIDC_ADMIN_GROUPS')),
         userGroups: parseGroups(getEnv('OIDC_USER_GROUPS')),
