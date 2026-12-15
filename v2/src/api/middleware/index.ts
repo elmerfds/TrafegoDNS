@@ -14,6 +14,7 @@ export {
   requireRole,
   requirePermission,
   requireInteractiveSession,
+  denyScopedKeys,
   JWT_EXPIRES_IN_SECONDS,
   generateApiKey,
   generateToken,

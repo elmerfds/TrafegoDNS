@@ -210,3 +210,34 @@ Example: keep `*.home.example.com` on local DNS only:
 POST /api/v1/excluded-hostnames
 { "pattern": "*.home.example.com", "onlyTo": ["dns29"], "note": "LAN only" }
 ```
+
+## API key scopes
+
+Besides `*`, `read` and `write`, an API key can hold resource scopes. A key with only scopes
+reaches exactly the endpoints below and nothing else: no provider admin, tunnels, record
+create/update/delete, users, settings, audit or logs, preferences, or key and session lists.
+`X:write` includes `X:read`. Keys are still capped by the owner's current role: a readonly
+owner can grant only `:read` scopes, and demoting the owner disables write scopes at once.
+Keys cannot create keys.
+
+| scope | endpoints |
+|---|---|
+| `hostnames:read` | `GET /hostnames`, `GET /hostnames/:hostname/explain` |
+| `records:read` | `GET /dns/records`, `GET /dns/records/:id` |
+| `providers:read` | `GET /providers`, `GET /providers/:id` (credentials are never returned) |
+| `exclusions:read` / `exclusions:write` | `/excluded-hostnames` |
+| `preserved:read` / `preserved:write` | `/preserved-hostnames` |
+| `overrides:read` / `overrides:write` | `/overrides` |
+| `webhooks:read` / `webhooks:write` | `/webhooks` |
+| `sync:write` | `POST /dns/records/sync` |
+
+A key for an ingress manager that writes policy and reads results:
+
+```http
+POST /api/v1/auth/api-keys          (signed-in session, not an API key)
+{ "name": "gatehouse",
+  "permissions": ["hostnames:read", "providers:read", "exclusions:write", "preserved:write",
+                  "overrides:write", "webhooks:write", "sync:write"] }
+```
+
+Unknown permission strings are rejected with 400.
