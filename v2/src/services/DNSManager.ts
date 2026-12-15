@@ -300,6 +300,17 @@ export class DNSManager {
     errors: number;
     details: Array<{ hostname: string; field: string; oldValue: string; newValue: string }>;
   }> {
+    // Same lock as syncs: rules cannot change while it rewrites records
+    return withExclusionLock(() => this.forceResyncRecordsLocked(providerId));
+  }
+
+  private async forceResyncRecordsLocked(providerId?: string): Promise<{
+    total: number;
+    updated: number;
+    unchanged: number;
+    errors: number;
+    details: Array<{ hostname: string; field: string; oldValue: string; newValue: string }>;
+  }> {
     const db = getDatabase();
     const result = {
       total: 0,
@@ -1141,6 +1152,20 @@ export class DNSManager {
    * Current exclusions: patterns excluded everywhere (the list plus EXCLUDED_HOSTNAMES) and
    * per-provider rules (onlyTo / excludeFrom).
    */
+  /**
+   * The provider rule that forbids routing this name through a tunnel (the tunnel writes its
+   * CNAME at its own provider), or undefined when it is allowed. Used for manual ingress rules.
+   */
+  async tunnelRuleBlocking(hostname: string): Promise<string | undefined> {
+    const tunnelProviderId = this.getTunnelManager()?.getProviderId();
+    if (!tunnelProviderId) return undefined;
+    const { providerRules } = await this.getExclusionPolicy();
+    return (
+      ruleForbidding(this.tunnelFqdn(hostname, tunnelProviderId), tunnelProviderId, providerRules) ??
+      ruleForbidding(hostname, tunnelProviderId, providerRules)
+    );
+  }
+
   /** The name a tunnel writes at its provider: short names get that provider's zone. */
   private tunnelFqdn(hostname: string, tunnelProviderId: string | null): string {
     const zone = tunnelProviderId ? this.providerInstances.get(tunnelProviderId)?.getZoneName() : undefined;

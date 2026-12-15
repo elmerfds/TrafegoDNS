@@ -93,7 +93,37 @@ describe('provider rules and tunnels', () => {
   });
 });
 
+describe('manual tunnel routes', () => {
+  it('tunnelRuleBlocking names the rule that keeps a name off the tunnel provider', async () => {
+    await withTunnels([{ id: 'cf', zone: 'home.example.com' }]);
+    await h!.addRule('*.home.example.com', { excludeFrom: ['cf'] });
+    expect(await h!.manager.tunnelRuleBlocking('nas')).toBe('*.home.example.com');
+    expect(await h!.manager.tunnelRuleBlocking('nas.home.example.com')).toBe('*.home.example.com');
+    expect(await h!.manager.tunnelRuleBlocking('app.example.com')).toBeUndefined();
+  });
+});
+
 describe('rule changes during a sync', () => {
+  it('also wait for a force re-sync', async () => {
+    h = await createDnsHarness();
+    await h.sync(['app.example.com']);
+    const order: string[] = [];
+    const m = h.manager as unknown as { forceResyncRecordsLocked: (id?: string) => Promise<unknown> };
+    const inner = m.forceResyncRecordsLocked.bind(h.manager);
+    m.forceResyncRecordsLocked = async (id?: string) => {
+      const r = await inner(id);
+      await new Promise((res) => setTimeout(res, 20));
+      order.push('resync done');
+      return r;
+    };
+    const resync = h.manager.forceResyncRecords();
+    await withExclusionLock(async () => {
+      order.push('rule saved');
+    });
+    await resync;
+    expect(order).toEqual(['resync done', 'rule saved']);
+  });
+
   it('wait until the sync has written its records', async () => {
     h = await createDnsHarness();
     const order: string[] = [];

@@ -195,8 +195,14 @@ A record that already exists at a provider a rule forbids is left alone: not upd
 deleted, not marked orphaned. That includes tunnel ingress rules and their CNAMEs. The explain
 endpoint warns about it, and its `reason` says the name still resolves there.
 
-Rule changes wait for a sync in progress to finish, so a rule never takes effect halfway
-through a sync.
+Manual tunnel routes (`POST /tunnels/:id/ingress`, `PUT /tunnels/:id/ingress/:hostname`,
+`PUT /tunnels/:id/config`) follow the same rules: a route the rules keep off the tunnel's
+provider is refused with 409 (`code: "BLOCKED_BY_PROVIDER_RULE"`, `details.pattern` naming the
+rule).
+
+Rule changes wait for a sync or force re-sync in progress to finish, so a rule never takes
+effect halfway through one. A write can therefore take as long as the running sync (usually
+seconds; longer if a provider is slow to answer); use a client timeout of a minute or more.
 
 Example: keep `*.home.example.com` on local DNS only:
 
