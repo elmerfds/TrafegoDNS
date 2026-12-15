@@ -57,6 +57,8 @@ export const EventTypes = {
 
 export type EventType = (typeof EventTypes)[keyof typeof EventTypes];
 
+import type { HostnameOrigin } from '../services/hostnameDecisions.js';
+
 /**
  * Event payload type mapping
  */
@@ -68,6 +70,8 @@ export interface EventPayloadMap {
   [EventTypes.TRAEFIK_ROUTERS_UPDATED]: {
     hostnames: string[];
     containerLabels: Record<string, Record<string, string>>;
+    /** Where each hostname was seen (router names etc.), for the decision trace. */
+    origins?: Record<string, HostnameOrigin[]>;
   };
   [EventTypes.DOCKER_CONTAINER_STARTED]: { containerId: string; containerName: string; labels: Record<string, string> };
   [EventTypes.DOCKER_CONTAINER_STOPPED]: { containerId: string; containerName: string };

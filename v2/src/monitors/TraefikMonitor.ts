@@ -2,6 +2,7 @@
  * Traefik Monitor
  * Polls Traefik API for router information and extracts hostnames
  */
+import type { HostnameOrigin } from '../services/hostnameDecisions.js';
 import { logger, createChildLogger } from '../core/Logger.js';
 import { extractHostArgs } from '../utils/traefikRules.js';
 import { eventBus, EventTypes } from '../core/EventBus.js';
@@ -162,6 +163,7 @@ export class TraefikMonitor {
         eventBus.publish(EventTypes.TRAEFIK_ROUTERS_UPDATED, {
           hostnames,
           containerLabels,
+          origins: this.originsByHostname(allRouters),
         });
       }
 
@@ -215,6 +217,18 @@ export class TraefikMonitor {
   /**
    * Extract hostnames from router rules
    */
+  /** Which routers each hostname came from (for the explain endpoint). */
+  private originsByHostname(routers: TraefikApiRouter[]): Record<string, HostnameOrigin[]> {
+    const origins: Record<string, HostnameOrigin[]> = {};
+    for (const router of routers) {
+      if (router.provider === 'internal' || router.name.includes('@internal')) continue;
+      for (const host of this.extractHostsFromRule(router.rule)) {
+        (origins[host] ??= []).push({ kind: 'traefik', router: router.name });
+      }
+    }
+    return origins;
+  }
+
   private extractHostnames(routers: TraefikApiRouter[]): string[] {
     const hostnames = new Set<string>();
 
