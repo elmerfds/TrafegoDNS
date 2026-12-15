@@ -10,7 +10,7 @@ import { getDatabase } from '../../database/connection.js';
 import { excludedHostnames, type ExcludedHostname } from '../../database/schema/index.js';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { isValidExclusionPattern, normalizeHostname } from '../../utils/hostnameExclusion.js';
-import { envExclusions, loadExclusionRules, type ExclusionRule } from '../../services/exclusions.js';
+import { envExclusions, loadExclusionRules, type ExclusionRule, unmigratedPatterns, clearUnmigratedPatterns } from '../../services/exclusions.js';
 
 const pattern = z
   .string()
@@ -68,7 +68,22 @@ async function assertPatternFree(p: string, exceptId?: string): Promise<void> {
 export const listExcludedHostnames = asyncHandler(async (_req: Request, res: Response) => {
   const data = await loadExclusionRules();
   const { invalid } = envExclusions();
-  res.json({ success: true, data, meta: { total: data.length, invalidEnvPatterns: invalid } });
+  res.json({
+    success: true,
+    data,
+    meta: { total: data.length, invalidEnvPatterns: invalid, unmigratedPatterns: await unmigratedPatterns() },
+  });
+});
+
+/** DELETE /excluded-hostnames/unmigrated: dismiss saved patterns that could not be moved to the list */
+export const clearUnmigrated = asyncHandler(async (req: Request, res: Response) => {
+  const cleared = await clearUnmigratedPatterns();
+  setAuditContext(req, {
+    action: 'delete',
+    resourceType: 'excluded_hostname',
+    details: { unmigratedPatterns: cleared },
+  });
+  res.json({ success: true, data: { cleared } });
 });
 
 /** GET /excluded-hostnames/:id */

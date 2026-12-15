@@ -529,9 +529,20 @@ function migrateExcludedHostnamesSetting(sqliteDb: Database.Database): void {
   sqliteDb.transaction(() => {
     for (const pattern of patterns) insert.run(randomUUID(), pattern);
     sqliteDb.prepare("DELETE FROM settings WHERE key = 'excluded_hostnames'").run();
+    if (invalid.length > 0) {
+      // Kept, not dropped: listed under meta.unmigratedPatterns until someone fixes or clears them
+      sqliteDb
+        .prepare(
+          "INSERT OR REPLACE INTO settings (key, value, description) VALUES ('excluded_hostnames_unmigrated', ?, 'Saved excluded hostname patterns that were not valid and were not moved to the exclusions list')"
+        )
+        .run(JSON.stringify(invalid));
+    }
   })();
   if (invalid.length > 0) {
-    logger.warn({ invalid }, 'Dropped invalid excluded hostname pattern(s) while moving the setting to the exclusions list');
+    logger.warn(
+      { invalid },
+      'Some saved excluded hostname patterns are not valid and were not moved to the exclusions list; they are listed in GET /excluded-hostnames meta.unmigratedPatterns'
+    );
   }
   logger.info({ count: patterns.length }, 'Moved the excluded_hostnames setting into the exclusions list');
 }

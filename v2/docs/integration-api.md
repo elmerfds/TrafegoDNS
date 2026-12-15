@@ -149,11 +149,16 @@ deletes it. The explain endpoint warns about that case.
 
 | method | path | permission | body | result |
 |---|---|---|---|---|
-| GET | `/excluded-hostnames` | read | | `ExclusionRule[]`, `meta: { total, invalidEnvPatterns: string[] }` |
+| GET | `/excluded-hostnames` | read | | `ExclusionRule[]`, `meta: { total, invalidEnvPatterns: string[], unmigratedPatterns: string[] }` |
+| DELETE | `/excluded-hostnames/unmigrated` | write | | `{ cleared: string[] }`: dismiss `unmigratedPatterns` |
 | GET | `/excluded-hostnames/:id` | read | | `ExclusionRule` |
 | POST | `/excluded-hostnames` | write | `{ pattern, note? }` | 201 `ExclusionRule`; 409 if the pattern is already listed; 400 if invalid |
 | PUT | `/excluded-hostnames/:id` | write | `{ pattern?, note? }` (note may be null) | `ExclusionRule` |
 | DELETE | `/excluded-hostnames/:id` | write | | the removed `ExclusionRule` |
+
+`unmigratedPatterns` lists entries of the old `excluded_hostnames` setting that were not valid
+patterns, so were not moved to the list on upgrade. They are kept until dismissed; add a
+corrected entry first if one was meant.
 
 Every write is in the audit log with resource type `excluded_hostname`, and updates record
 the before and after values, so a client can undo its own change by restoring them.

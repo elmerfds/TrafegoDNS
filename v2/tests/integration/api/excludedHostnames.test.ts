@@ -31,6 +31,18 @@ describe('excluded hostnames API', () => {
       { id: null, pattern: 'env.example.com', note: null, createdBy: null, source: 'env', createdAt: null, updatedAt: null },
     ]);
     expect(res.body.meta.invalidEnvPatterns).toEqual(['bad*pattern']);
+    expect(res.body.meta.unmigratedPatterns).toEqual([]);
+  });
+
+  it('lists saved patterns the upgrade could not move, until dismissed', async () => {
+    const { getDatabase } = await import('../../../src/database/connection.js');
+    const { settings } = await import('../../../src/database/schema/index.js');
+    await getDatabase().insert(settings).values({ key: 'excluded_hostnames_unmigrated', value: '["foo*.bad"]' });
+    expect((await request(ctx.app).get(base).set(auth(adminToken))).body.meta.unmigratedPatterns).toEqual(['foo*.bad']);
+    expect((await request(ctx.app).delete(`${base}/unmigrated`).set(auth(readonlyToken))).status).toBe(403);
+    const res = await request(ctx.app).delete(`${base}/unmigrated`).set(auth(adminToken));
+    expect(res.body.data).toEqual({ cleared: ['foo*.bad'] });
+    expect((await request(ctx.app).get(base).set(auth(adminToken))).body.meta.unmigratedPatterns).toEqual([]);
   });
 
   it('creates a normalized pattern and records who added it', async () => {
@@ -76,7 +88,7 @@ describe('excluded hostnames API', () => {
     expect(audit.status).toBe(200);
     const actions = (audit.body.data.logs as Array<{ action: string; resourceType: string }>)
       .filter((a) => a.resourceType === 'excluded_hostname').map((a) => a.action).sort();
-    expect(actions).toEqual(['create', 'create', 'delete', 'update']);
+    expect(actions).toEqual(['create', 'create', 'delete', 'delete', 'update']); // one delete is the dismissed unmigrated patterns
   });
 
   it('the old setting is gone', async () => {

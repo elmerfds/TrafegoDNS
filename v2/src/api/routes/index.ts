@@ -145,6 +145,7 @@ import {
   createExcludedHostname,
   updateExcludedHostname,
   deleteExcludedHostname,
+  clearUnmigrated,
 } from '../controllers/excludedHostnamesController.js';
 
 import {
@@ -346,6 +347,7 @@ excludedRouter.use(authenticate);
 excludedRouter.use(auditMiddleware);
 excludedRouter.get('/', requirePermission('read'), listExcludedHostnames);
 excludedRouter.post('/', requirePermission('write'), createExcludedHostname);
+excludedRouter.delete('/unmigrated', requirePermission('write'), clearUnmigrated);
 excludedRouter.get('/:id', requirePermission('read'), getExcludedHostname);
 excludedRouter.put('/:id', requirePermission('write'), updateExcludedHostname);
 excludedRouter.delete('/:id', requirePermission('write'), deleteExcludedHostname);

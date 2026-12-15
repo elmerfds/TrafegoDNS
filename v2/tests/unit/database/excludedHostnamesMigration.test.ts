@@ -34,6 +34,8 @@ describe('excluded_hostnames setting migration', () => {
       { pattern: 'grafana.example.com', created_by: 'migration', note: 'Moved from the excluded_hostnames setting' },
     ]);
     expect(raw.prepare("SELECT 1 FROM settings WHERE key = 'excluded_hostnames'").get()).toBeUndefined();
+    // The invalid entry is kept for someone to fix, not dropped
+    expect(raw.prepare("SELECT value FROM settings WHERE key = 'excluded_hostnames_unmigrated'").get()).toEqual({ value: '["foo*.bad"]' });
     raw.close();
   });
 
