@@ -184,8 +184,8 @@ const apiGroups: EndpointGroup[] = [
     endpoints: [
       { method: 'GET', path: '/', description: 'List exclusions (list entries, then environment patterns)', auth: 'required', permission: 'read' },
       { method: 'GET', path: '/:id', description: 'Get one exclusion', auth: 'required', permission: 'read' },
-      { method: 'POST', path: '/', description: 'Add an exclusion (exact name or *.zone)', auth: 'required', permission: 'write', body: { pattern: 'string', note: 'string?' } },
-      { method: 'PUT', path: '/:id', description: 'Change the pattern or note', auth: 'required', permission: 'write', body: { pattern: 'string?', note: 'string | null?' } },
+      { method: 'POST', path: '/', description: 'Add an exclusion (exact name or *.zone)', auth: 'required', permission: 'write', body: { pattern: 'string', note: 'string?', onlyTo: 'string[]? (provider ids or names; fail closed)', excludeFrom: 'string[]?' } },
+      { method: 'PUT', path: '/:id', description: 'Change the pattern or note', auth: 'required', permission: 'write', body: { pattern: 'string?', note: 'string | null?', onlyTo: 'string[] | null?', excludeFrom: 'string[] | null?' } },
       { method: 'DELETE', path: '/:id', description: 'Remove an exclusion', auth: 'required', permission: 'write' },
     ],
   },

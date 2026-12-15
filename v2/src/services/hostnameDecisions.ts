@@ -20,6 +20,7 @@ import type { DNSRecordType } from '../types/index.js';
  *  tunnel_failed  tunnel routing failed this sync; existing records are kept as they are
  *  hands_off      every target record was released by a user or created through the API
  *  skipped        every target was skipped for another reason (see targets[].decision)
+ *  no_allowed_provider  a provider rule (onlyTo/excludeFrom) leaves no provider; published nowhere
  *  error          processing the hostname threw; see reason
  */
 export type HostnameDecision =
@@ -32,6 +33,7 @@ export type HostnameDecision =
   | 'tunnel_failed'
   | 'hands_off'
   | 'skipped'
+  | 'no_allowed_provider'
   | 'error';
 
 /**
@@ -40,8 +42,9 @@ export type HostnameDecision =
  *  excluded        the FQDN for this provider's zone matches an exclusion pattern
  *  self_reference  the record would be a CNAME to itself, so it is skipped
  *  hands_off       the record at this provider was released by a user or created through the API
+ *  not_allowed     a provider rule (onlyTo/excludeFrom) forbids this provider for this name
  */
-export type TargetDecision = 'publish' | 'excluded' | 'self_reference' | 'hands_off';
+export type TargetDecision = 'publish' | 'excluded' | 'self_reference' | 'hands_off' | 'not_allowed';
 
 /** Outcome of writing a published target, filled in after the provider batch runs. */
 export type TargetOutcome = 'created' | 'updated' | 'unchanged' | 'failed' | 'pending';
@@ -55,9 +58,11 @@ export type TargetOutcome = 'created' | 'updated' | 'unchanged' | 'failed' | 'pe
  *  zone_all           zone match, every matching provider (DNS_MULTI_PROVIDER_SAME_ZONE)
  *  fallback           no zone matched; the default provider took it (auto-with-fallback)
  *  default_only       DNS_ROUTING_MODE=default-only
+ *  rule_only_to       an onlyTo provider rule chose the providers (routing labels and zones ignored)
  *  none               no provider was chosen
  */
 export type RoutingVia =
+  | 'tunnel'
   | 'label_providers'
   | 'label_provider_id'
   | 'label_provider'
@@ -65,6 +70,7 @@ export type RoutingVia =
   | 'zone_all'
   | 'fallback'
   | 'default_only'
+  | 'rule_only_to'
   | 'none';
 
 export interface ExpectedRecord {
@@ -109,6 +115,8 @@ export interface HostnameTrace {
   /** Container labels with the configured prefix (dns.*), if any. */
   labels: Record<string, string>;
   tunnel?: { name: string; service: string };
+  /** Set when an onlyTo rule matched: its pattern(s) and the provider ids it allows. */
+  onlyTo?: { patterns: string[]; providerIds: string[] };
 }
 
 export interface SyncTrace {
@@ -117,7 +125,7 @@ export interface SyncTrace {
 }
 
 /** Plain-English reason for each hostname decision. */
-export function describeDecision(trace: Pick<HostnameTrace, 'decision' | 'pattern' | 'tunnel'>): string {
+export function describeDecision(trace: Pick<HostnameTrace, 'decision' | 'pattern' | 'tunnel' | 'onlyTo'>): string {
   switch (trace.decision) {
     case 'published':
       return 'Published to every provider listed under targets with decision "publish".';
@@ -139,6 +147,13 @@ export function describeDecision(trace: Pick<HostnameTrace, 'decision' | 'patter
       return 'Every record for this name was released by a user or created through the API, so auto-sync leaves it alone.';
     case 'skipped':
       return 'Every provider target was skipped; see the decision on each target.';
+    case 'no_allowed_provider':
+      if (trace.tunnel) {
+        return `Routed through the Cloudflare tunnel ${trace.tunnel.name}, but ${trace.pattern ?? 'a provider rule'} keeps it off the tunnel's provider. TrafegoDNS writes no record for it, and does not fall back to a direct record.`;
+      }
+      return trace.onlyTo
+        ? `Matches ${trace.onlyTo.patterns.join(', ')}, which allows only providers that are not available for this name (disabled, not loaded, or zone does not match). TrafegoDNS writes no record for it.`
+        : 'Provider rules forbid every provider this name routes to. TrafegoDNS writes no record for it.';
     case 'error':
       return 'Processing this hostname failed during the last sync.';
   }
@@ -149,5 +164,8 @@ export function summarizeTargets(targets: TargetTrace[]): HostnameDecision {
   if (targets.some((t) => t.decision === 'publish')) return 'published';
   if (targets.length > 0 && targets.every((t) => t.decision === 'excluded')) return 'excluded';
   if (targets.length > 0 && targets.every((t) => t.decision === 'hands_off')) return 'hands_off';
+  if (targets.some((t) => t.decision === 'not_allowed') && targets.every((t) => t.decision === 'not_allowed' || t.decision === 'excluded')) {
+    return 'no_allowed_provider';
+  }
   return 'skipped';
 }

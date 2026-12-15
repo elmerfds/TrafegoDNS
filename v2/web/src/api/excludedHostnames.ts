@@ -7,6 +7,10 @@ export interface ExcludedHostname {
   /** null for patterns from EXCLUDED_HOSTNAMES (read-only) */
   id: string | null;
   pattern: string;
+  /** Publish matching names only to these provider ids; nowhere if none is available */
+  onlyTo: string[] | null;
+  /** Never publish matching names to these provider ids */
+  excludeFrom: string[] | null;
   note: string | null;
   createdBy: string | null;
   source: 'list' | 'env';
@@ -17,6 +21,8 @@ export interface ExcludedHostname {
 export interface ExcludedHostnameInput {
   pattern: string;
   note?: string | null;
+  onlyTo?: string[] | null;
+  excludeFrom?: string[] | null;
 }
 
 export const excludedHostnamesApi = {

@@ -7,10 +7,10 @@ import { randomUUID } from 'crypto';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDatabase } from '../../database/connection.js';
-import { excludedHostnames, type ExcludedHostname } from '../../database/schema/index.js';
+import { excludedHostnames, providers, INVALID_PROVIDER_LIST, type ExcludedHostname } from '../../database/schema/index.js';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { isValidExclusionPattern, normalizeHostname } from '../../utils/hostnameExclusion.js';
-import { envExclusions, loadExclusionRules, type ExclusionRule, unmigratedPatterns, clearUnmigratedPatterns } from '../../services/exclusions.js';
+import { envExclusions, loadExclusionRules, type ExclusionRule, unmigratedPatterns, clearUnmigratedPatterns, withExclusionLock } from '../../services/exclusions.js';
 
 const pattern = z
   .string()
@@ -19,22 +19,55 @@ const pattern = z
   .refine(isValidExclusionPattern, 'Use an exact name (grafana.example.com) or a leading wildcard (*.home.example.com)')
   .transform(normalizeHostname);
 
-const createSchema = z.object({
-  pattern,
-  note: z.string().max(500).optional(),
-});
+/** Provider ids or names; resolved to ids before saving. null or [] clears the list. */
+const providerList = z.array(z.string().min(1).max(100)).max(20).nullable().optional();
+
+const createSchema = z
+  .object({
+    pattern,
+    note: z.string().max(500).optional(),
+    onlyTo: providerList,
+    excludeFrom: providerList,
+  })
+  .refine((v) => !(v.onlyTo?.length && v.excludeFrom?.length), 'Set onlyTo or excludeFrom, not both');
 
 const updateSchema = z
   .object({
     pattern: pattern.optional(),
     note: z.string().max(500).nullable().optional(),
+    onlyTo: providerList,
+    excludeFrom: providerList,
   })
-  .refine((v) => v.pattern !== undefined || v.note !== undefined, 'Nothing to update');
+  .refine((v) => Object.values(v).some((x) => x !== undefined), 'Nothing to update')
+  .refine((v) => !(v.onlyTo?.length && v.excludeFrom?.length), 'Set onlyTo or excludeFrom, not both');
+
+/** Resolve provider ids or names to ids; 400 for unknown ones. Empty or null becomes null. */
+async function resolveProviders(field: string, refs: string[] | null | undefined): Promise<string[] | null> {
+  if (!refs || refs.length === 0) return null;
+  const rows = await getDatabase().select({ id: providers.id, name: providers.name }).from(providers);
+  const ids: string[] = [];
+  const unknown: string[] = [];
+  for (const ref of refs) {
+    const hit = rows.find((p) => p.id === ref) ?? rows.find((p) => p.name.toLowerCase() === ref.toLowerCase());
+    if (!hit) unknown.push(ref);
+    else if (!ids.includes(hit.id)) ids.push(hit.id);
+  }
+  if (unknown.length > 0) throw ApiError.badRequest(`Unknown provider(s) in ${field}: ${unknown.join(', ')}`);
+  return ids;
+}
+
+/** An unreadable list shows as onlyTo [] (published nowhere), matching how syncs treat it. */
+function readableLists(r: ExcludedHostname): Pick<ExclusionRule, 'onlyTo' | 'excludeFrom'> {
+  const bad = (l: string[] | null) => l !== null && l[0] === INVALID_PROVIDER_LIST[0];
+  if (bad(r.onlyTo) || bad(r.excludeFrom)) return { onlyTo: [], excludeFrom: null };
+  return { onlyTo: r.onlyTo ?? null, excludeFrom: r.excludeFrom ?? null };
+}
 
 function toRule(r: ExcludedHostname): ExclusionRule {
   return {
     id: r.id,
     pattern: r.pattern,
+    ...readableLists(r),
     note: r.note,
     createdBy: r.createdBy,
     source: 'list',
@@ -99,13 +132,15 @@ export const createExcludedHostname = asyncHandler(async (req: Request, res: Res
   const row: ExcludedHostname = {
     id: randomUUID(),
     pattern: input.pattern,
+    onlyTo: await resolveProviders('onlyTo', input.onlyTo),
+    excludeFrom: await resolveProviders('excludeFrom', input.excludeFrom),
     note: input.note ?? null,
     createdBy: actor(req),
     createdAt: now,
     updatedAt: now,
   };
-  await getDatabase().insert(excludedHostnames).values(row);
-  setAuditContext(req, { action: 'create', resourceType: 'excluded_hostname', resourceId: row.id, details: { pattern: row.pattern } });
+  await withExclusionLock(() => getDatabase().insert(excludedHostnames).values(row));
+  setAuditContext(req, { action: 'create', resourceType: 'excluded_hostname', resourceId: row.id, details: { pattern: row.pattern, onlyTo: row.onlyTo, excludeFrom: row.excludeFrom } });
   res.status(201).json({ success: true, data: toRule(row) });
 });
 
@@ -118,13 +153,21 @@ export const updateExcludedHostname = asyncHandler(async (req: Request, res: Res
   const changes: Partial<ExcludedHostname> = { updatedAt: new Date() };
   if (input.pattern !== undefined) changes.pattern = input.pattern;
   if (input.note !== undefined) changes.note = input.note;
-  await getDatabase().update(excludedHostnames).set(changes).where(eq(excludedHostnames.id, id));
+  if (input.onlyTo !== undefined) changes.onlyTo = await resolveProviders('onlyTo', input.onlyTo);
+  if (input.excludeFrom !== undefined) changes.excludeFrom = await resolveProviders('excludeFrom', input.excludeFrom);
+  // One kind of rule per entry: setting one list clears the other
+  if (changes.onlyTo) changes.excludeFrom = null;
+  if (changes.excludeFrom) changes.onlyTo = null;
+  await withExclusionLock(() => getDatabase().update(excludedHostnames).set(changes).where(eq(excludedHostnames.id, id)));
   const after = { ...before, ...changes };
   setAuditContext(req, {
     action: 'update',
     resourceType: 'excluded_hostname',
     resourceId: id,
-    details: { before: { pattern: before.pattern, note: before.note }, after: { pattern: after.pattern, note: after.note } },
+    details: {
+      before: { pattern: before.pattern, note: before.note, onlyTo: before.onlyTo, excludeFrom: before.excludeFrom },
+      after: { pattern: after.pattern, note: after.note, onlyTo: after.onlyTo, excludeFrom: after.excludeFrom },
+    },
   });
   res.json({ success: true, data: toRule(after) });
 });
@@ -133,7 +176,7 @@ export const updateExcludedHostname = asyncHandler(async (req: Request, res: Res
 export const deleteExcludedHostname = asyncHandler(async (req: Request, res: Response) => {
   const id = String(req.params.id);
   const row = await findRow(id);
-  await getDatabase().delete(excludedHostnames).where(eq(excludedHostnames.id, id));
-  setAuditContext(req, { action: 'delete', resourceType: 'excluded_hostname', resourceId: id, details: { pattern: row.pattern, note: row.note } });
+  await withExclusionLock(() => getDatabase().delete(excludedHostnames).where(eq(excludedHostnames.id, id)));
+  setAuditContext(req, { action: 'delete', resourceType: 'excluded_hostname', resourceId: id, details: { pattern: row.pattern, note: row.note, onlyTo: row.onlyTo, excludeFrom: row.excludeFrom } });
   res.json({ success: true, data: toRule(row) });
 });

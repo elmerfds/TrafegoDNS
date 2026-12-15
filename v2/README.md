@@ -373,6 +373,12 @@ records alone, including ones you created by hand. Records you edit yourself thr
 are not blocked. The first time a hostname is skipped, TrafegoDNS logs it at `info` with the pattern
 that excluded it. Each poll logs a `debug` summary.
 
+An entry in the list can instead limit providers: **Only these providers** publishes matching names
+to the providers you choose and nowhere else (if none of them is available, the name is published
+nowhere), and **Not to these providers** keeps them off specific providers. For example, keep
+`*.home.example.com` on your local DNS server even though your public provider also holds
+`example.com`.
+
 Patterns from `EXCLUDED_HOSTNAMES` and the list in the web UI both apply. Environment patterns show in
 the list as read-only; change the variable to remove them. Upgrading from a version that stored
 exclusions as a setting moves the saved value into the list on first start.

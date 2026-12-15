@@ -10,7 +10,7 @@ afterEach(async () => { await h?.cleanup(); h = undefined; });
 
 async function registerTunnelManager(ensureIngressRule: () => Promise<void>) {
   const { container, ServiceTokens } = await import('../../../src/core/ServiceContainer.js');
-  container.registerInstance(ServiceTokens.TUNNEL_MANAGER, { isTunnelSupportAvailable: () => true, ensureIngressRule, cleanupOrphanedIngressRules: async () => {} } as never);
+  container.registerInstance(ServiceTokens.TUNNEL_MANAGER, { isTunnelSupportAvailable: () => true, getProviderId: () => null, ensureIngressRule, cleanupOrphanedIngressRules: async () => {} } as never);
 }
 
 describe('tunnel routing failure', () => {

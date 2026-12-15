@@ -14,6 +14,10 @@ export interface DnsHarness {
   setSetting: (key: string, value: string) => Promise<void>;
   /** Replace the exclusions list with these patterns (comma-separated, as EXCLUDED_HOSTNAMES). */
   setExclusions: (patterns: string) => Promise<void>;
+  /** Add one exclusions-list entry with provider lists (provider ids). */
+  addRule: (pattern: string, rule: { onlyTo?: string[]; excludeFrom?: string[] }) => Promise<void>;
+  /** Simulate a provider being disabled: marked disabled and no longer loaded. */
+  disableProvider: (id: string) => Promise<void>;
   sync: (hostnames: string[], labels?: Record<string, Record<string, string>>) => Promise<void>;
   tracked: () => Promise<Array<Record<string, unknown>>>;
   cleanup: () => Promise<void>;
@@ -71,6 +75,18 @@ export async function createDnsHarness(opts: { providers?: Array<{ id: string; z
       for (const [i, pattern] of parsed.entries()) {
         await d.insert(excludedHostnames).values({ id: `ex-${i}`, pattern, createdAt: at, updatedAt: at });
       }
+    },
+    addRule: async (pattern, rule) => {
+      const { excludedHostnames } = await import('../../src/database/schema/index.js');
+      const at = new Date();
+      await getDatabase().insert(excludedHostnames).values({
+        id: `rule-${pattern}`, pattern, onlyTo: rule.onlyTo ?? null, excludeFrom: rule.excludeFrom ?? null, createdAt: at, updatedAt: at,
+      });
+    },
+    disableProvider: async (id) => {
+      const { eq } = await import('drizzle-orm');
+      await getDatabase().update(providersTable).set({ enabled: false }).where(eq(providersTable.id, id));
+      (manager as unknown as { providerInstances: Map<string, unknown> }).providerInstances.delete(id);
     },
     sync: async (hostnames, labels = {}) => { await manager.processHostnames(hostnames, labels); },
     tracked: async () => (await getDatabase().select().from(dnsRecords)) as Array<Record<string, unknown>>,

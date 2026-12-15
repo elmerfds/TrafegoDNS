@@ -769,6 +769,11 @@ export class TunnelManager {
     return this.initialized;
   }
 
+  /** The provider whose account holds the tunnels (where tunnel CNAMEs are written). */
+  getProviderId(): string | null {
+    return this.providerId;
+  }
+
   /**
    * Check if tunnel support is available
    */

@@ -388,6 +388,8 @@ function createTablesDirectly(): void {
       id TEXT PRIMARY KEY,
       pattern TEXT NOT NULL UNIQUE,
       note TEXT,
+      only_to TEXT,
+      exclude_from TEXT,
       created_by TEXT,
       created_at INTEGER NOT NULL DEFAULT (unixepoch()),
       updated_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -501,6 +503,11 @@ function runSchemaMigrationSteps(sqliteDb: Database.Database): void {
 
   // Allow tunnels.status = 'deleted' (used when a tunnel disappears from Cloudflare)
   migrateTunnelStatusConstraint(sqliteDb);
+
+  // Per-provider rule columns on excluded_hostnames
+  const exclusionCols = sqliteDb.prepare('PRAGMA table_info(excluded_hostnames)').all() as Array<{ name: string }>;
+  if (!exclusionCols.some((c) => c.name === 'only_to')) sqliteDb.exec('ALTER TABLE excluded_hostnames ADD COLUMN only_to TEXT');
+  if (!exclusionCols.some((c) => c.name === 'exclude_from')) sqliteDb.exec('ALTER TABLE excluded_hostnames ADD COLUMN exclude_from TEXT');
 
   // Move a saved excluded_hostnames setting into the excluded_hostnames table
   migrateExcludedHostnamesSetting(sqliteDb);

@@ -10,6 +10,7 @@ import {
   updateTunnelConfigSchema,
 } from '../validation.js';
 import type { TunnelManager } from '../../services/TunnelManager.js';
+import type { DNSManager } from '../../services/DNSManager.js';
 
 /**
  * Check if tunnel support is available without throwing
@@ -178,6 +179,23 @@ export const listIngressRules = asyncHandler(async (req: Request, res: Response)
 });
 
 /**
+ * A tunnel route writes a CNAME at the tunnel's provider, so provider rules apply to manual
+ * routes too: excludeFrom (or an onlyTo naming other providers) means never.
+ */
+async function assertTunnelAllowed(hostname: string): Promise<void> {
+  if (!container.has(ServiceTokens.DNS_MANAGER)) return;
+  const blockedBy = await container.resolveSync<DNSManager>(ServiceTokens.DNS_MANAGER).tunnelRuleBlocking(hostname);
+  if (blockedBy) {
+    throw new ApiError(
+      409,
+      `The exclusion rule ${blockedBy} keeps ${hostname} off the tunnel's provider, so it cannot be routed through a tunnel`,
+      'BLOCKED_BY_PROVIDER_RULE',
+      { pattern: blockedBy }
+    );
+  }
+}
+
+/**
  * Add an ingress rule
  */
 export const addIngressRule = asyncHandler(async (req: Request, res: Response) => {
@@ -189,6 +207,7 @@ export const addIngressRule = asyncHandler(async (req: Request, res: Response) =
   if (!tunnel) {
     throw ApiError.notFound('Tunnel');
   }
+  await assertTunnelAllowed(input.hostname);
 
   const rule = await tunnelManager.addIngressRule(id, {
     hostname: input.hostname,
@@ -248,6 +267,9 @@ export const updateTunnelConfig = asyncHandler(async (req: Request, res: Respons
   const tunnel = await tunnelManager.getTunnel(id);
   if (!tunnel) {
     throw ApiError.notFound('Tunnel');
+  }
+  for (const rule of input.ingress) {
+    if (rule.hostname) await assertTunnelAllowed(rule.hostname);
   }
 
   await tunnelManager.deployRouteConfig(id, {
@@ -318,6 +340,8 @@ export const updateIngressRule = asyncHandler(async (req: Request, res: Response
   if (!tunnel) {
     throw ApiError.notFound('Tunnel');
   }
+
+  await assertTunnelAllowed(input.hostname);
 
   // Remove old rule and add updated one
   await tunnelManager.removeIngressRule(id, hostname);
