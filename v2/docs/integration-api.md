@@ -224,7 +224,7 @@ Keys cannot create keys.
 |---|---|
 | `hostnames:read` | `GET /hostnames`, `GET /hostnames/:hostname/explain` |
 | `records:read` | `GET /dns/records`, `GET /dns/records/:id` |
-| `providers:read` | `GET /providers`, `GET /providers/:id` (credentials are never returned) |
+| `providers:read` | `GET /providers` (id, name, type, enabled, zone; no credentials) |
 | `exclusions:read` / `exclusions:write` | `/excluded-hostnames` |
 | `preserved:read` / `preserved:write` | `/preserved-hostnames` |
 | `overrides:read` / `overrides:write` | `/overrides` |

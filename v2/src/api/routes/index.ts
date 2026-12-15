@@ -245,7 +245,8 @@ providersRouter.get('/types/:type', requirePermission('read'), getProviderType);
 providersRouter.get('/', requirePermission('read', 'providers:read'), listProviders);
 // Test credentials before creating (must be before /:id routes)
 providersRouter.post('/test', requireRole('admin'), testProviderCredentials);
-providersRouter.get('/:id', requirePermission('read', 'providers:read'), getProvider);
+// Not providers:read: this returns masked credentials (with their last characters)
+providersRouter.get('/:id', requirePermission('read'), getProvider);
 providersRouter.post('/', requireRole('admin'), createProviderHandler);
 providersRouter.put('/:id', requireRole('admin'), updateProvider);
 providersRouter.delete('/:id', requireRole('admin'), deleteProvider);

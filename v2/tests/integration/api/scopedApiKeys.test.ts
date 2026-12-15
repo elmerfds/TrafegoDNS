@@ -57,6 +57,7 @@ describe('a key with only Gatehouse scopes', () => {
     ['POST', '/api/v1/dns/records'],
     ['GET', '/api/v1/tunnels'],
     ['POST', '/api/v1/providers'],
+    ['GET', '/api/v1/providers/x'],
     ['POST', '/api/v1/providers/x/test'],
     ['GET', '/api/v1/settings'],
     ['PUT', '/api/v1/settings/cleanup_orphaned'],

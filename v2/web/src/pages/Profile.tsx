@@ -47,7 +47,7 @@ const ROLE_PERMISSIONS: Record<string, { value: string; label: string; descripti
 const API_KEY_SCOPES: { value: string; label: string; write: boolean }[] = [
   { value: 'hostnames:read', label: 'Hostnames: explain why each name is published', write: false },
   { value: 'records:read', label: 'DNS records: read', write: false },
-  { value: 'providers:read', label: 'Providers: list (no credentials)', write: false },
+  { value: 'providers:read', label: 'Providers: list (names, zones; no credentials)', write: false },
   { value: 'exclusions:read', label: 'Excluded hostnames: read', write: false },
   { value: 'exclusions:write', label: 'Excluded hostnames: read and change', write: true },
   { value: 'preserved:read', label: 'Preserved hostnames: read', write: false },
