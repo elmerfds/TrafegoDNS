@@ -72,6 +72,28 @@ describe('record events', () => {
   });
 });
 
+it('a record that keeps failing sends sync completed once, and again when it recovers', async () => {
+  h = await createDnsHarness();
+  const done = capture(EventTypes.DNS_SYNC_COMPLETED);
+  const fake = h.providers[0]!;
+  const original = fake.createRecord.bind(fake);
+  let failing = true;
+  fake.createRecord = async (input) => {
+    if (failing) throw new Error('zone is read-only');
+    return original(input);
+  };
+  await h.sync(['app.example.com']);
+  await h.sync(['app.example.com']);
+  await settle();
+  expect(done).toHaveLength(1);
+  expect((done[0]!.errors as string[])[0]).toContain('zone is read-only');
+  failing = false;
+  await h.sync(['app.example.com']);
+  await settle();
+  expect(done).toHaveLength(2);
+  expect(done[1]).toMatchObject({ recordsCreated: 1, errors: [] });
+});
+
 describe('hostname decision events', () => {
   it('nothing on the first sync, then one event per changed name', async () => {
     h = await createDnsHarness();

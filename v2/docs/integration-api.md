@@ -281,8 +281,9 @@ debounce on your side or rely on `system.sync.completed`.
 
 ### `system.sync.completed`
 
-Once per provider per sync in which records were created or updated, or a write failed (not on
-polls where nothing changed):
+Once per provider per sync in which records were created or updated, or the set of failed
+writes changed (not on polls where nothing changed, and not repeated while the same record keeps
+failing):
 
 ```jsonc
 { "providerId": "…", "recordsProcessed": 40, "recordsCreated": 1, "recordsUpdated": 0, "recordsDeleted": 0,

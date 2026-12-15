@@ -120,6 +120,8 @@ export class DNSManager {
   /** Decision trace of the most recent completed sync (see hostnameDecisions.ts). */
   private lastTrace: SyncTrace | null = null;
   private syncQueue: Promise<unknown> = Promise.resolve();
+  /** Last failure list per provider, so system.sync.completed is not repeated for the same failures. */
+  private lastSyncErrors: Map<string, string> = new Map();
   /** Where each FQDN published this sync came from, for record event payloads. */
   private originsByFqdn: Map<string, HostnameOrigin[]> = new Map();
 
@@ -986,15 +988,20 @@ export class DNSManager {
         // Track records in database
         await this.trackRecords(result, providerId);
 
-        // Only when something changed or failed: polls run every minute
-        if (result.created.length + result.updated.length + result.errors.length > 0) {
+        // Only when something changed, or the set of failures changed: polls run every minute,
+        // so a record that keeps failing must not send the same event each time
+        const errors = result.errors.map((e) => `${e.record.name} (${e.record.type}): ${e.error}`);
+        const errorKey = errors.join('\n');
+        const errorsChanged = errorKey !== (this.lastSyncErrors.get(providerId) ?? '');
+        this.lastSyncErrors.set(providerId, errorKey);
+        if (result.created.length + result.updated.length > 0 || errorsChanged) {
           eventBus.publish(EventTypes.DNS_SYNC_COMPLETED, {
             providerId,
             recordsProcessed: group.records.length,
             recordsCreated: result.created.length,
             recordsUpdated: result.updated.length,
             recordsDeleted: 0,
-            errors: result.errors.map((e) => `${e.record.name} (${e.record.type}): ${e.error}`),
+            errors,
           });
         }
       } catch (error) {
