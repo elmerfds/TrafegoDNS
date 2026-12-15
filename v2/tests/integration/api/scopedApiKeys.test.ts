@@ -33,7 +33,32 @@ afterAll(async () => { await ctx?.cleanup(); });
 
 const as = () => ({ 'X-API-Key': key });
 
+describe('provider URLs', () => {
+  it('scope-only keys never see them; others see them without user:password or query', async () => {
+    const { getDatabase } = await import('../../../src/database/connection.js');
+    const { providers } = await import('../../../src/database/schema/index.js');
+    const { encryptCredentials } = await import('../../../src/utils/credentialCrypto.js');
+    await getDatabase().insert(providers).values({
+      id: 'tech-1', name: 'lan-dns', type: 'technitium',
+      credentials: encryptCredentials({ url: 'https://admin:hunter2@dns.example.com:5380/api?token=abc', zone: 'home.example.com' }),
+    });
+    const scoped = await request(ctx.app).get('/api/v1/providers').set(as());
+    const s = scoped.body.data.find((p: { id: string }) => p.id === 'tech-1');
+    expect(s.settings).toMatchObject({ zone: 'home.example.com' });
+    expect(s.settings.url).toBeUndefined();
+    const admin = await request(ctx.app).get('/api/v1/providers').set(auth(adminToken));
+    expect(admin.body.data.find((p: { id: string }) => p.id === 'tech-1').settings.url).toBe('https://dns.example.com:5380/api');
+    expect(JSON.stringify(admin.body)).not.toMatch(/hunter2|token=abc/);
+    await getDatabase().delete(providers);
+  });
+});
+
 describe('a key with only Gatehouse scopes', () => {
+  it('sync:write can refresh hostnames', async () => {
+    // No monitor runs in tests: 503 means the scope passed the permission check
+    expect((await request(ctx.app).post('/api/v1/hostnames/refresh').set(as())).status).toBe(503);
+  });
+
   it('reads hostnames and providers', async () => {
     expect((await request(ctx.app).get('/api/v1/hostnames').set(as())).status).toBe(200);
     expect((await request(ctx.app).get('/api/v1/hostnames/app.example.com/explain').set(as())).status).toBe(200);

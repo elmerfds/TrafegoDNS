@@ -224,12 +224,12 @@ Keys cannot create keys.
 |---|---|
 | `hostnames:read` | `GET /hostnames`, `GET /hostnames/:hostname/explain` |
 | `records:read` | `GET /dns/records`, `GET /dns/records/:id` |
-| `providers:read` | `GET /providers` (id, name, type, enabled, zone; no credentials) |
+| `providers:read` | `GET /providers` (id, name, type, enabled, zone; no credentials or connection URLs) |
 | `exclusions:read` / `exclusions:write` | `/excluded-hostnames` |
 | `preserved:read` / `preserved:write` | `/preserved-hostnames` |
 | `overrides:read` / `overrides:write` | `/overrides` |
 | `webhooks:read` / `webhooks:write` | `/webhooks` |
-| `sync:write` | `POST /dns/records/sync` |
+| `sync:write` | `POST /dns/records/sync`, `POST /hostnames/refresh` |
 
 A key for an ingress manager that writes policy and reads results:
 
