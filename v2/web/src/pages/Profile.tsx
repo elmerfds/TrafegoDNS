@@ -573,6 +573,7 @@ export function ProfilePage() {
   const { user, updateUser, authMode } = useAuthStore();
   const isOIDCUser = user?.authProvider === 'oidc';
   const [email, setEmail] = useState(user?.email ?? '');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [changePassword, setChangePassword] = useState(false);
@@ -587,11 +588,12 @@ export function ProfilePage() {
   }, [user?.email]);
 
   const updateMutation = useMutation({
-    mutationFn: (data: { email?: string; password?: string; avatar?: string | null }) => authApi.updateProfile(data),
+    mutationFn: (data: { email?: string; password?: string; currentPassword?: string; avatar?: string | null }) => authApi.updateProfile(data),
     onSuccess: (updatedUser) => {
       setSuccess('Profile updated successfully');
       setError(null);
       setChangePassword(false);
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setAvatarPreview(null);
@@ -643,7 +645,7 @@ export function ProfilePage() {
     setError(null);
     setSuccess(null);
 
-    const updateData: { email?: string; password?: string; avatar?: string | null } = {};
+    const updateData: { email?: string; password?: string; currentPassword?: string; avatar?: string | null } = {};
 
     if (email !== user?.email) {
       updateData.email = email;
@@ -654,11 +656,16 @@ export function ProfilePage() {
         setError('Passwords do not match');
         return;
       }
-      if (newPassword.length < 8) {
-        setError('Password must be at least 8 characters');
+      if (newPassword.length < 12) {
+        setError('Password must be at least 12 characters');
+        return;
+      }
+      if (!currentPassword) {
+        setError('Enter your current password');
         return;
       }
       updateData.password = newPassword;
+      updateData.currentPassword = currentPassword;
     }
 
     // Handle avatar changes
@@ -826,6 +833,19 @@ export function ProfilePage() {
                 <div className="space-y-4 pl-6 border-l-2 border-primary-500">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Current Password
+                    </label>
+                    <input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white"
+                      autoComplete="current-password"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                       New Password
                     </label>
                     <input
@@ -833,7 +853,7 @@ export function ProfilePage() {
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white"
-                      placeholder="Minimum 8 characters"
+                      placeholder="Minimum 12 characters, mixed case, number and symbol"
                       autoComplete="new-password"
                     />
                   </div>

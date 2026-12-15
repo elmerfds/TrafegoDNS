@@ -9,10 +9,12 @@ import { createTestApp, type TestContext } from '../../helpers/testApp.js';
 let ctx: TestContext | undefined;
 afterEach(async () => { await ctx?.cleanup(); ctx = undefined; });
 
+// A distinct username per attempt keeps the per-account throttle out of these per-IP tests
+let attemptNo = 0;
 const attempt = (xff?: string) => {
   const r = request(ctx!.app).post('/api/v1/auth/login');
   if (xff) r.set('X-Forwarded-For', xff);
-  return r.send({ username: 'admin', password: 'wrong' });
+  return r.send({ username: `nobody${++attemptNo}`, password: 'wrong' });
 };
 
 describe('auth rate limit', { timeout: 30_000 }, () => {

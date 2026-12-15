@@ -47,3 +47,13 @@ describe('RFC2136Provider input validation', () => {
     expect(scripts).toHaveLength(1);
   });
 });
+
+describe('RFC2136Provider secret handling', () => {
+  it('redacts the TSIG secret from error text', () => {
+    const p = new RFC2136Provider('id', 'bind', { server: 'bind9', zone: 'test.local', keyName: 'k', keySecret: 'c2VjcmV0LXRzaWcta2V5' });
+    const redact = (p as unknown as { redactSecret: (t: string) => string }).redactSecret.bind(p);
+    const msg = redact('Command failed: dig @bind9 -p 53 test.local AXFR -y hmac-sha256:k:c2VjcmV0LXRzaWcta2V5');
+    expect(msg).not.toContain('c2VjcmV0LXRzaWcta2V5');
+    expect(msg).toContain('[REDACTED]');
+  });
+});

@@ -191,6 +191,8 @@ npm start
 | `API_HOST` | API server host | `0.0.0.0` |
 | `JWT_SECRET` | JWT signing secret (min 32 chars) | Auto-generated |
 | `JWT_EXPIRES_IN` | JWT token expiry | `24h` |
+| `TRUST_PROXY` | Proxies trusted for `X-Forwarded-For` (Express syntax). Set it to Traefik's IP or subnet, e.g. `172.18.0.0/16`, so clients that reach the app port directly cannot fake their IP | `loopback, linklocal, uniquelocal` |
+| `ENCRYPTION_KEY` | Key for provider credentials at rest (min 32 chars; Docker secret `encryption_key` also works) | Key file in `DATA_DIR` |
 | `POLL_INTERVAL` | Monitor poll interval (ms) | `60000` |
 | `CLEANUP_ORPHANED` | Enable orphan cleanup | `false` |
 | `CLEANUP_GRACE_PERIOD` | Grace period (minutes) | `15` |
@@ -375,6 +377,19 @@ resetting the setting falls back to `EXCLUDED_HOSTNAMES`.
 
 ## Security Features
 
+### Provider Credentials at Rest
+
+Provider credentials (API tokens, TSIG secrets, passwords) are encrypted in the database with
+AES-256-GCM. The key comes from `ENCRYPTION_KEY` when set; otherwise TrafegoDNS creates a random
+key once in `DATA_DIR/.encryption-key` (mode 0600) and reuses it.
+
+- **Back up the key with the database.** Without it, saved provider credentials cannot be read and
+  must be re-entered.
+- Existing plaintext credentials are encrypted automatically on first start.
+- Setting `ENCRYPTION_KEY` later is safe: the key file is still used to read existing rows, which are
+  re-encrypted with the new key on the next start.
+- Downgrading to a build without this feature cannot read encrypted credentials.
+
 ### Authentication
 
 - **JWT Tokens**: Secure session management with configurable expiry
@@ -418,6 +433,16 @@ Configure webhooks to receive notifications for:
 | `tunnel.deployed` | Tunnel config deployed |
 | `system.sync.completed` | DNS sync completed |
 | `system.error` | System error occurred |
+
+### Verifying Webhooks
+
+When a webhook has a secret, each delivery is signed with HMAC-SHA256:
+
+- `X-Webhook-Signature-V2: t=<unix seconds>,sha256=<hex>` signs `"<t>.<raw body>"`. Recompute it,
+  compare in constant time, and reject deliveries whose `t` is older than your tolerance (for example
+  5 minutes). The body's `id` can also be used to drop duplicates.
+- `X-Webhook-Signature: sha256=<hex>` (and `X-Webhook-Signature-256`) sign the body only and are kept
+  for existing receivers; they do not protect against replay.
 
 ## Database Schema
 

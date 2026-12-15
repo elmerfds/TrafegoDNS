@@ -132,6 +132,7 @@ const settingsRoute = createRoute({
 const logsRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/logs',
+  beforeLoad: requireAdmin,
   component: LogsPage,
 });
 

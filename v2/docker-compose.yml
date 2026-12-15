@@ -50,6 +50,9 @@ services:
 
       # JWT Secret (for API authentication)
       - JWT_SECRET=change-this-to-a-random-secret
+      # Optional: key for provider credentials at rest (min 32 chars). If unset, a key file
+      # is created in /config/data/.encryption-key: back it up with the database.
+      # - ENCRYPTION_KEY=change-this-to-a-random-32+-char-secret
 
     volumes:
       - ./config:/config

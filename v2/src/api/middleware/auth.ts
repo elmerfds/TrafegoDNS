@@ -74,8 +74,9 @@ function getJwtSecret(): string {
 // JWT algorithm — explicit to prevent algorithm confusion attacks
 const JWT_ALGORITHM = 'HS256' as const;
 
-// JWT expiration in seconds (default 24 hours)
-const JWT_EXPIRES_IN_SECONDS = parseInt(process.env.JWT_EXPIRES_IN_SECONDS ?? '86400', 10);
+// JWT expiration in seconds (default 24 hours). Shared by login, OIDC and the session cookie.
+const parsedExpiry = parseInt(process.env.JWT_EXPIRES_IN_SECONDS ?? '86400', 10);
+export const JWT_EXPIRES_IN_SECONDS = Number.isFinite(parsedExpiry) && parsedExpiry > 0 ? parsedExpiry : 86400;
 
 /**
  * Hash an API key for storage/comparison
@@ -285,7 +286,18 @@ export function authenticate(
   // Check for JWT in Authorization header or cookie
   const authHeader = req.headers.authorization;
   const tokenCookie = req.cookies?.token as string | undefined;
-  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : tokenCookie;
+  const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
+  const token = bearer ?? tokenCookie;
+
+  // CSRF: a cookie is sent automatically, so a cookie-authenticated write must also carry
+  // a header that a cross-origin page cannot set without a CORS preflight (which fails).
+  // SameSite=strict alone does not cover sibling subdomains.
+  if (!bearer && tokenCookie && !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) {
+    if (req.headers['x-requested-with'] !== 'XMLHttpRequest') {
+      next(ApiError.forbidden('Missing X-Requested-With header'));
+      return;
+    }
+  }
 
   if (token) {
     verifyToken(token)
@@ -370,6 +382,20 @@ export function requireRole(...roles: Array<'admin' | 'user' | 'readonly'>) {
 
     next();
   };
+}
+
+/**
+ * Account-management actions (minting API keys, changing the password or email,
+ * revoking sessions) need a signed-in user, not an API key: otherwise a
+ * read-only or expiring key could mint a broader, permanent one, or take over
+ * its owner's account.
+ */
+export function requireInteractiveSession(req: Request, _res: Response, next: NextFunction): void {
+  if (req.authMethod === 'apikey') {
+    next(ApiError.forbidden('This action requires signing in; API keys cannot manage accounts or keys'));
+    return;
+  }
+  next();
 }
 
 /**

@@ -106,7 +106,7 @@ export class OIDCService {
 
     const url = oidcClient.buildAuthorizationUrl(this.oidcConfig, parameters);
 
-    logger.debug({ state }, 'Authorization URL generated');
+    logger.debug('Authorization URL generated');
     return { url: url.href, state };
   }
 

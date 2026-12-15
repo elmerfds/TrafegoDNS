@@ -32,7 +32,7 @@ export const appConfigSchema = z.object({
   apiHost: z.string().default('0.0.0.0'),
   jwtSecret: z.string().min(32).optional(),
   jwtExpiresIn: z.string().default('24h'),
-  encryptionKey: z.string().length(32).optional(),
+  encryptionKey: z.string().min(32, 'ENCRYPTION_KEY must be at least 32 characters').optional(),
   pollInterval: z.coerce.number().int().min(1000).default(60000),
   cleanupOrphaned: z.coerce.boolean().default(false),
   cleanupGracePeriod: z.coerce.number().int().min(0).default(15),
@@ -129,8 +129,8 @@ export const providerConfigSchema = z.object({
   name: z.string().min(1).max(100),
   type: providerTypeSchema,
   isDefault: z.boolean().default(false),
-  credentials: z.record(z.string()),
-  settings: z.record(z.unknown()).default({}),
+  credentials: z.record(z.string(), z.string()),
+  settings: z.record(z.string(), z.unknown()).default({}),
 });
 
 // Webhook config schema

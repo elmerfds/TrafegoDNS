@@ -10,6 +10,20 @@ import type { DockerMonitor } from './DockerMonitor.js';
 import type { TraefikRouter, ContainerLabels } from '../types/index.js';
 import type { Logger } from 'pino';
 
+/** Drop any user:password@ part before a URL is logged */
+function redactUrlCredentials(url: string): string {
+  try {
+    const u = new URL(url);
+    if (u.username || u.password) {
+      u.username = '';
+      u.password = '';
+    }
+    return u.toString();
+  } catch {
+    return '[invalid url]';
+  }
+}
+
 interface TraefikApiRouter {
   name: string;
   entryPoints?: string[];
@@ -63,7 +77,7 @@ export class TraefikMonitor {
       await this.testConnection();
 
       this.initialized = true;
-      this.logger.info({ apiUrl: this.config.traefik.apiUrl }, 'Traefik monitor initialized');
+      this.logger.info({ apiUrl: redactUrlCredentials(this.config.traefik.apiUrl) }, 'Traefik monitor initialized');
     } catch (error) {
       this.logger.error({ error }, 'Failed to initialize Traefik monitor');
       throw error;

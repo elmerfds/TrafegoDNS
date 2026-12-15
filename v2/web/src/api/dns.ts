@@ -193,15 +193,8 @@ export const dnsApi = {
       }
     }
 
-    // Build headers with token if available (cookie auth is primary via credentials: include)
-    const headers: Record<string, string> = {};
-    const token = apiClient.getToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
+    // Authenticated by the httpOnly session cookie
     const response = await fetch(`/api/v1/dns/records/export?${new URLSearchParams(cleanParams)}`, {
-      headers,
       credentials: 'include',
     });
     if (!response.ok) throw new Error('Export failed');

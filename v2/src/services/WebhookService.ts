@@ -226,6 +226,11 @@ export class WebhookService {
       const signature = this.signPayload(payloadString, webhook.secret);
       headers['X-Webhook-Signature'] = `sha256=${signature}`;
       headers['X-Webhook-Signature-256'] = signature;
+      // Replay-resistant signature: covers the send time, so receivers can reject
+      // deliveries older than their tolerance window. Unix seconds, signed as "<ts>.<body>".
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      headers['X-Webhook-Timestamp'] = timestamp;
+      headers['X-Webhook-Signature-V2'] = `t=${timestamp},sha256=${this.signPayload(`${timestamp}.${payloadString}`, webhook.secret)}`;
     }
 
     try {

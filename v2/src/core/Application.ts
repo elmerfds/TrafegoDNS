@@ -7,6 +7,7 @@ import { eventBus, EventTypes } from './EventBus.js';
 import { container, ServiceTokens } from './ServiceContainer.js';
 import { ConfigManager, getConfig } from '../config/ConfigManager.js';
 import { initDatabase, closeDatabase } from '../database/connection.js';
+import { encryptStoredCredentials } from '../database/credentialEncryption.js';
 import { DNSManager, WebhookService, TunnelManager, getSettingsService, auditService } from '../services/index.js';
 import { OIDCService } from '../services/OIDCService.js';
 import { DockerMonitor, TraefikMonitor, DirectMonitor } from '../monitors/index.js';
@@ -112,6 +113,8 @@ export class Application {
 
     container.registerInstance(ServiceTokens.DATABASE, db);
     logger.info({ path: dbPath }, 'Database initialized');
+
+    await encryptStoredCredentials();
   }
 
   /**

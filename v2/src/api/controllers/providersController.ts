@@ -11,6 +11,7 @@ import { createProviderSchema, updateProviderSchema } from '../validation.js';
 import { createProvider, TRAFEGO_OWNERSHIP_MARKER } from '../../providers/index.js';
 import { getAllProviderTypes, getProviderTypeInfo } from '../../providers/providerTypes.js';
 import type { ProviderType } from '../../types/index.js';
+import { encryptCredentials, decryptCredentials } from '../../utils/credentialCrypto.js';
 
 /**
  * Get all available provider types with their features
@@ -77,7 +78,7 @@ export const listProviders = asyncHandler(async (req: Request, res: Response) =>
     }
 
     try {
-      credentials = p.credentials ? JSON.parse(p.credentials) : {};
+      credentials = p.credentials ? decryptCredentials(p.credentials) : {};
     } catch {
       // Invalid credentials JSON, use empty object
     }
@@ -137,7 +138,7 @@ export const getProvider = asyncHandler(async (req: Request, res: Response) => {
   }
 
   // Parse credentials and mask sensitive values
-  const credentials = JSON.parse(provider.credentials) as Record<string, string>;
+  const credentials = decryptCredentials(provider.credentials) as Record<string, string>;
   const maskedCredentials: Record<string, string> = {};
 
   // Fields that should show their actual value (not sensitive)
@@ -194,7 +195,7 @@ export const createProviderHandler = asyncHandler(async (req: Request, res: Resp
     name: input.name,
     type: input.type,
     isDefault: input.isDefault,
-    credentials: JSON.stringify(input.credentials),
+    credentials: encryptCredentials(input.credentials),
     settings: JSON.stringify(input.settings ?? {}),
     enabled: input.enabled,
     createdAt: now,
@@ -260,14 +261,14 @@ export const updateProvider = asyncHandler(async (req: Request, res: Response) =
   if (input.name !== undefined) updateData.name = input.name;
   if (input.credentials !== undefined) {
     // Merge new credentials into existing ones — only non-empty values overwrite
-    const existingCredentials = JSON.parse(existing.credentials) as Record<string, string>;
+    const existingCredentials = decryptCredentials(existing.credentials) as Record<string, string>;
     const mergedCredentials = { ...existingCredentials };
     for (const [key, value] of Object.entries(input.credentials)) {
       if (value !== undefined && value !== '') {
         mergedCredentials[key] = value;
       }
     }
-    updateData.credentials = JSON.stringify(mergedCredentials);
+    updateData.credentials = encryptCredentials(mergedCredentials);
   }
   if (input.settings !== undefined) updateData.settings = JSON.stringify(input.settings);
   if (input.isDefault !== undefined) updateData.isDefault = input.isDefault;
@@ -351,7 +352,7 @@ export const testProvider = asyncHandler(async (req: Request, res: Response) => 
   }
 
   try {
-    const credentials = JSON.parse(providerRecord.credentials) as Record<string, string>;
+    const credentials = decryptCredentials(providerRecord.credentials) as Record<string, string>;
 
     const provider = createProvider({
       id: providerRecord.id,
@@ -441,7 +442,7 @@ export const discoverRecords = asyncHandler(async (req: Request, res: Response) 
   }
 
   try {
-    const credentials = JSON.parse(providerRecord.credentials) as Record<string, string>;
+    const credentials = decryptCredentials(providerRecord.credentials) as Record<string, string>;
 
     const provider = createProvider({
       id: providerRecord.id,

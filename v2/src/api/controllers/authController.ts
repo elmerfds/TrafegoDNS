@@ -14,22 +14,36 @@ import {
   generateApiKey,
   hashApiKey,
   setAuditContext,
+  JWT_EXPIRES_IN_SECONDS,
 } from '../middleware/index.js';
-import { loginSchema, createApiKeySchema, securePasswordSchema } from '../validation.js';
+import { loginSchema, createApiKeySchema, securePasswordSchema, updateProfileSchema } from '../validation.js';
 import { getConfig } from '../../config/ConfigManager.js';
 import { sessionService, hashToken } from '../../services/SessionService.js';
 import { securityLogService } from '../../services/SecurityLogService.js';
 import { getClientIp, isRequestSecure } from '../requestUtils.js';
+import { loginLockedFor, recordLoginFailure, clearLoginFailures } from '../loginThrottle.js';
 import { createChildLogger } from '../../core/Logger.js';
 import { ROLE_ALLOWED_PERMISSIONS, persistableUserId } from '../../core/syntheticUsers.js';
 
 const logger = createChildLogger({ service: 'AuthController' });
 
-/** JWT expiration in seconds (mirrors auth.ts constant) */
-const JWT_EXPIRES_IN_SECONDS = parseInt(process.env.JWT_EXPIRES_IN_SECONDS ?? '86400', 10);
-
 // Lower cost under tests only (keeps the suite from saturating the host); production uses 12
 const BCRYPT_ROUNDS = process.env.NODE_ENV === 'test' ? 4 : 12;
+
+// Compared against when the username does not exist, so a miss costs the same
+// bcrypt time as a wrong password (no username enumeration by timing)
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('timing-equaliser-not-a-real-password', BCRYPT_ROUNDS);
+
+/** Session cookie options shared by local and OIDC login */
+export function sessionCookieOptions(secure: boolean) {
+  return {
+    httpOnly: true,
+    secure,
+    sameSite: 'strict' as const,
+    maxAge: JWT_EXPIRES_IN_SECONDS * 1000,
+    path: '/api/',
+  };
+}
 
 /**
  * Login with username/password
@@ -63,6 +77,21 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   const clientIp = getClientIp(req);
   const userAgent = req.headers['user-agent'];
 
+  const lockedFor = loginLockedFor(username);
+  if (lockedFor > 0) {
+    void securityLogService.logEvent({
+      eventType: 'login_failure',
+      ipAddress: clientIp,
+      userAgent,
+      authMethod: 'local',
+      success: false,
+      failureReason: 'account_throttled',
+      details: { username },
+    });
+    res.setHeader('Retry-After', String(lockedFor));
+    throw new ApiError(429, 'Too many failed sign-in attempts for this account. Try again later.', 'RATE_LIMITED');
+  }
+
   const db = getDatabase();
   const [user] = await db
     .select()
@@ -71,6 +100,8 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
     .limit(1);
 
   if (!user) {
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+    recordLoginFailure(username);
     void securityLogService.logEvent({
       eventType: 'login_failure',
       ipAddress: clientIp,
@@ -108,8 +139,11 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
       success: false,
       failureReason: 'invalid_password',
     });
+    recordLoginFailure(username);
     throw ApiError.unauthorized('Invalid credentials');
   }
+
+  clearLoginFailures(username);
 
   // Update last login
   await db
@@ -153,13 +187,7 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   });
 
   // Set cookie — restrict to /api/ path to avoid sending token with static asset requests
-  res.cookie('token', token, {
-    httpOnly: true,
-    secure: isRequestSecure(req),
-    sameSite: 'strict',
-    maxAge: 24 * 60 * 60 * 1000, // 24 hours
-    path: '/api/',
-  });
+  res.cookie('token', token, sessionCookieOptions(isRequestSecure(req)));
 
   res.json({
     success: true,
@@ -385,7 +413,7 @@ export const updateProfile = asyncHandler(async (req: Request, res: Response) =>
     throw ApiError.unauthorized();
   }
 
-  const { email, password, avatar } = req.body;
+  const { email, password, currentPassword, avatar } = updateProfileSchema.parse(req.body);
   const db = getDatabase();
 
   // Check user exists
@@ -417,6 +445,12 @@ export const updateProfile = asyncHandler(async (req: Request, res: Response) =>
     }
     // Enforce same complexity as createUser/updateUser (OWASP A07)
     securePasswordSchema.parse(password);
+    // Re-authenticate: a stolen session alone must not be enough to take over the account
+    if (existing.passwordHash) {
+      if (!currentPassword || !(await bcrypt.compare(currentPassword, existing.passwordHash))) {
+        throw ApiError.badRequest('Current password is incorrect');
+      }
+    }
     updateData.passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   }
   if (avatar !== undefined) {
@@ -441,8 +475,9 @@ export const updateProfile = asyncHandler(async (req: Request, res: Response) =>
 
   await db.update(users).set(updateData).where(eq(users.id, req.user.id));
 
-  // Log password change as security event
+  // Log password change as security event; sign out every other session
   if (password !== undefined) {
+    await sessionService.revokeAllUserSessions(req.user.id, req.sessionId);
     void securityLogService.logEvent({
       eventType: 'password_change',
       userId: req.user.id,

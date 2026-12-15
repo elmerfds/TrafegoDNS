@@ -5,6 +5,8 @@
  */
 import { DNSProvider, type ProviderCredentials, type ProviderInfo } from '../base/DNSProvider.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordUpdateInput, DNSRecordType, ProviderSettingsData } from '../../types/index.js';
+import { fetchWithTimeout } from '../../utils/fetchWithTimeout.js';
+import { warnIfCleartextToPublicHost } from '../../utils/insecureTransport.js';
 
 export interface PiHoleProviderCredentials extends ProviderCredentials {
   url: string;
@@ -46,6 +48,7 @@ export class PiHoleProvider extends DNSProvider {
       url = `http://${url}`;
     }
     this.baseUrl = url.replace(/\/$/, '');
+    warnIfCleartextToPublicHost(this.baseUrl, this.logger);
 
     this.password = credentials.password;
     this.domain = credentials.domain ?? '';
@@ -86,7 +89,7 @@ export class PiHoleProvider extends DNSProvider {
 
       // Verify connectivity by fetching version info
       const headers = await this.getAuthHeaders();
-      const response = await fetch(`${this.baseUrl}/api/info/version`, { headers });
+      const response = await fetchWithTimeout(`${this.baseUrl}/api/info/version`, { headers });
 
       if (!response.ok) {
         throw new Error(`Failed to connect to Pi-hole: HTTP ${response.status}`);
@@ -111,7 +114,7 @@ export class PiHoleProvider extends DNSProvider {
       await this.authenticate();
 
       const headers = await this.getAuthHeaders();
-      const response = await fetch(`${this.baseUrl}/api/info/version`, { headers });
+      const response = await fetchWithTimeout(`${this.baseUrl}/api/info/version`, { headers });
 
       return response.ok;
     } catch {
@@ -131,7 +134,7 @@ export class PiHoleProvider extends DNSProvider {
       const records: DNSRecord[] = [];
 
       // Fetch local DNS records (A/AAAA)
-      const hostsResponse = await fetch(`${this.baseUrl}/api/config/dns/hosts`, { headers });
+      const hostsResponse = await fetchWithTimeout(`${this.baseUrl}/api/config/dns/hosts`, { headers });
       if (!hostsResponse.ok) {
         throw new Error(`Failed to fetch DNS hosts: HTTP ${hostsResponse.status}`);
       }
@@ -162,7 +165,7 @@ export class PiHoleProvider extends DNSProvider {
       }
 
       // Fetch local CNAME records
-      const cnameResponse = await fetch(`${this.baseUrl}/api/config/dns/cnameRecords`, { headers });
+      const cnameResponse = await fetchWithTimeout(`${this.baseUrl}/api/config/dns/cnameRecords`, { headers });
       if (!cnameResponse.ok) {
         throw new Error(`Failed to fetch CNAME records: HTTP ${cnameResponse.status}`);
       }
@@ -242,7 +245,7 @@ export class PiHoleProvider extends DNSProvider {
         // CNAME records: "hostname,target"
         const entry = `${input.name},${input.content}`;
         const encodedEntry = encodeURIComponent(entry);
-        const response = await fetch(
+        const response = await fetchWithTimeout(
           `${this.baseUrl}/api/config/dns/cnameRecords/${encodedEntry}`,
           { method: 'PUT', headers }
         );
@@ -255,7 +258,7 @@ export class PiHoleProvider extends DNSProvider {
         // A/AAAA records: "content name" (IP first, then hostname)
         const entry = `${input.content} ${input.name}`;
         const encodedEntry = encodeURIComponent(entry);
-        const response = await fetch(
+        const response = await fetchWithTimeout(
           `${this.baseUrl}/api/config/dns/hosts/${encodedEntry}`,
           { method: 'PUT', headers }
         );
@@ -375,7 +378,7 @@ export class PiHoleProvider extends DNSProvider {
    * Authenticate with Pi-hole v6 and obtain a session SID
    */
   private async authenticate(): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/api/auth`, {
+    const response = await fetchWithTimeout(`${this.baseUrl}/api/auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: this.password }),
@@ -428,7 +431,7 @@ export class PiHoleProvider extends DNSProvider {
         // CNAME records: "hostname,target"
         const entry = `${record.name},${record.content}`;
         const encodedEntry = encodeURIComponent(entry);
-        const response = await fetch(
+        const response = await fetchWithTimeout(
           `${this.baseUrl}/api/config/dns/cnameRecords/${encodedEntry}`,
           { method: 'DELETE', headers }
         );
@@ -441,7 +444,7 @@ export class PiHoleProvider extends DNSProvider {
         // A/AAAA records: "content name" (IP first, then hostname)
         const entry = `${record.content} ${record.name}`;
         const encodedEntry = encodeURIComponent(entry);
-        const response = await fetch(
+        const response = await fetchWithTimeout(
           `${this.baseUrl}/api/config/dns/hosts/${encodedEntry}`,
           { method: 'DELETE', headers }
         );

@@ -9,6 +9,7 @@ import { users } from '../../database/schema/index.js';
 import { eq, sql } from 'drizzle-orm';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { createUserSchema, updateUserSchema, paginationSchema } from '../validation.js';
+import { sessionService } from '../../services/SessionService.js';
 
 // Lower cost under tests only (keeps the suite from saturating the host); production uses 12
 const BCRYPT_ROUNDS = process.env.NODE_ENV === 'test' ? 4 : 12;
@@ -198,10 +199,21 @@ export const updateUser = asyncHandler(async (req: Request, res: Response) => {
 
   await db.update(users).set(updateData).where(eq(users.id, id));
 
+  // An admin password reset signs the user out everywhere (keeps the admin's own session)
+  let revokedSessions = 0;
+  if (input.password !== undefined) {
+    revokedSessions = await sessionService.revokeAllUserSessions(id, id === req.user?.id ? req.sessionId : undefined);
+  }
+
   setAuditContext(req, {
     action: 'update',
     resourceType: 'user',
     resourceId: id,
+    details: {
+      fields: Object.keys(input),
+      ...(input.role !== undefined && { role: { from: existing.role, to: input.role } }),
+      ...(input.password !== undefined && { passwordReset: true, revokedSessions }),
+    },
   });
 
   const [user] = await db

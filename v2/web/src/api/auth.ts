@@ -67,13 +67,12 @@ export const authApi = {
       username,
       password,
     });
-    apiClient.setToken(result.token);
+    // Session is carried by the httpOnly cookie; the token in the body is for API clients
     return result;
   },
 
   async logout(): Promise<void> {
     await apiClient.post('/auth/logout');
-    apiClient.setToken(null);
   },
 
   async getMe(): Promise<User> {
@@ -99,6 +98,7 @@ export const authApi = {
   async updateProfile(data: {
     email?: string;
     password?: string;
+    currentPassword?: string;
     avatar?: string | null;
   }): Promise<User> {
     return apiClient.put<User>('/auth/profile', data);

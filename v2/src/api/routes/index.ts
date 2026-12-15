@@ -7,6 +7,7 @@ import {
   authenticate,
   optionalAuthenticate,
   requireRole,
+  requireInteractiveSession,
   requirePermission,
   standardRateLimit,
   authRateLimit,
@@ -160,7 +161,8 @@ router.get('/health/ready', readinessCheck);
 router.get('/health/live', livenessCheck);
 
 // Application logs (requires auth)
-router.get('/logs', authenticate, getApplicationLogs);
+// Admin only: the buffer holds stack traces, provider errors, usernames and client IPs
+router.get('/logs', authenticate, requireRole('admin'), getApplicationLogs);
 
 // Public auth config (no auth required — used by frontend to determine auth mode)
 router.get('/auth/config', (_req, res) => {
@@ -187,13 +189,13 @@ const authRouter = Router();
 authRouter.post('/login', authRateLimit, login);
 authRouter.post('/logout', authenticate, logout);
 authRouter.get('/me', authenticate, getCurrentUser);
-authRouter.put('/profile', authenticate, auditMiddleware, updateProfile);
-authRouter.post('/api-keys', authenticate, createApiKeyHandler);
+authRouter.put('/profile', authenticate, requireInteractiveSession, auditMiddleware, updateProfile);
+authRouter.post('/api-keys', authenticate, requireInteractiveSession, auditMiddleware, createApiKeyHandler);
 authRouter.get('/api-keys', authenticate, listApiKeys);
-authRouter.delete('/api-keys/:id', authenticate, revokeApiKey);
+authRouter.delete('/api-keys/:id', authenticate, requireInteractiveSession, auditMiddleware, revokeApiKey);
 authRouter.get('/sessions', authenticate, listSessions);
-authRouter.delete('/sessions/:id', authenticate, auditMiddleware, revokeSessionHandler);
-authRouter.post('/sessions/revoke-all', authenticate, auditMiddleware, revokeAllSessions);
+authRouter.delete('/sessions/:id', authenticate, requireInteractiveSession, auditMiddleware, revokeSessionHandler);
+authRouter.post('/sessions/revoke-all', authenticate, requireInteractiveSession, auditMiddleware, revokeAllSessions);
 router.use('/auth', authRouter);
 
 // DNS Records routes
@@ -228,7 +230,8 @@ providersRouter.get('/:id', requirePermission('read'), getProvider);
 providersRouter.post('/', requireRole('admin'), createProviderHandler);
 providersRouter.put('/:id', requireRole('admin'), updateProvider);
 providersRouter.delete('/:id', requireRole('admin'), deleteProvider);
-providersRouter.post('/:id/test', requirePermission('read'), testProvider);
+// write, not read: a test logs in to the provider and returns its error text
+providersRouter.post('/:id/test', requirePermission('write'), testProvider);
 providersRouter.post('/:id/discover', requirePermission('write'), discoverRecords);
 router.use('/providers', providersRouter);
 
@@ -242,8 +245,10 @@ tunnelsRouter.get('/:id/token', requireRole('admin'), getTunnelToken);
 tunnelsRouter.post('/', requirePermission('write'), createTunnel);
 tunnelsRouter.delete('/:id', requirePermission('write'), deleteTunnel);
 tunnelsRouter.get('/:id/ingress', requirePermission('read'), listIngressRules);
-tunnelsRouter.post('/:id/ingress', requirePermission('write'), addIngressRule);
-tunnelsRouter.put('/:id/ingress/:hostname', requirePermission('write'), updateIngressRule);
+// Admin only: an ingress rule publishes an arbitrary origin (any LAN host, even a
+// Docker socket reachable from cloudflared) to the internet
+tunnelsRouter.post('/:id/ingress', requireRole('admin'), addIngressRule);
+tunnelsRouter.put('/:id/ingress/:hostname', requireRole('admin'), updateIngressRule);
 tunnelsRouter.delete('/:id/ingress/:hostname', requirePermission('write'), removeIngressRule);
 tunnelsRouter.put('/:id/config', requirePermission('write'), updateTunnelConfig);
 tunnelsRouter.post('/:id/deploy', requirePermission('write'), deployTunnel);

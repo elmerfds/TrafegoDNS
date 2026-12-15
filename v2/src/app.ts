@@ -38,7 +38,7 @@ export function createApp(options: AppOptions = {}): Express {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"], // Required for some SPA frameworks
+        scriptSrc: ["'self'"], // the Vite build has no inline scripts; keep it that way
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'https:'],
         connectSrc: ["'self'"],
@@ -61,7 +61,7 @@ export function createApp(options: AppOptions = {}): Express {
     origin: corsOrigin ? corsOrigin.split(',').map(o => o.trim()) : false,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Requested-With'],
     maxAge: 86400, // 24 hours preflight cache
   }));
 
@@ -69,16 +69,18 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(cookieParser());
 
   // JSON body parser
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '1mb' })); // largest legitimate body is a ~700KB avatar data URI
 
-  // URL encoded body parser
-  app.use(express.urlencoded({ extended: true }));
+  // No urlencoded parser: the API is JSON-only. Without it, a cross-origin HTML form
+  // (e.g. from a compromised sibling subdomain that SameSite=strict does not stop)
+  // cannot supply a request body.
 
   // Request logging middleware
   app.use((req: Request, _res: Response, next: NextFunction) => {
     logger.debug({
       method: req.method,
-      url: req.url,
+      // path only: query strings can carry secrets (e.g. the OIDC authorization code)
+      path: req.path,
       ip: req.ip,
     }, 'Request received');
     next();
