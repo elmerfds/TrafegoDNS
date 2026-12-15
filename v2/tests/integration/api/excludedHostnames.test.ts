@@ -28,7 +28,7 @@ describe('excluded hostnames API', () => {
     const res = await request(ctx.app).get(base).set(auth(adminToken));
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([
-      { id: null, pattern: 'env.example.com', note: null, createdBy: null, source: 'env', createdAt: null, updatedAt: null },
+      { id: null, pattern: 'env.example.com', onlyTo: null, excludeFrom: null, note: null, createdBy: null, source: 'env', createdAt: null, updatedAt: null },
     ]);
     expect(res.body.meta.invalidEnvPatterns).toEqual(['bad*pattern']);
     expect(res.body.meta.unmigratedPatterns).toEqual([]);
@@ -89,6 +89,32 @@ describe('excluded hostnames API', () => {
     const actions = (audit.body.data.logs as Array<{ action: string; resourceType: string }>)
       .filter((a) => a.resourceType === 'excluded_hostname').map((a) => a.action).sort();
     expect(actions).toEqual(['create', 'create', 'delete', 'delete', 'update']); // one delete is the dismissed unmigrated patterns
+  });
+
+  it('provider rules: names resolve to ids, one kind per entry, unknown providers rejected', async () => {
+    const { getDatabase } = await import('../../../src/database/connection.js');
+    const { providers } = await import('../../../src/database/schema/index.js');
+    const now = new Date();
+    await getDatabase().insert(providers).values([
+      { id: 'prov-cf', name: 'cloudflare', type: 'cloudflare', credentials: '{}', createdAt: now, updatedAt: now },
+      { id: 'prov-29', name: 'dns29', type: 'technitium', credentials: '{}', createdAt: now, updatedAt: now },
+    ]);
+    const created = await request(ctx.app).post(base).set(auth(adminToken))
+      .send({ pattern: '*.home.example.com', onlyTo: ['DNS29'] });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ onlyTo: ['prov-29'], excludeFrom: null });
+    const ruleId = created.body.data.id;
+
+    expect((await request(ctx.app).post(base).set(auth(adminToken))
+      .send({ pattern: 'a.example.com', onlyTo: ['dns29'], excludeFrom: ['cloudflare'] })).status).toBe(400);
+    const unknown = await request(ctx.app).post(base).set(auth(adminToken)).send({ pattern: 'b.example.com', excludeFrom: ['nope'] });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error.message).toContain('nope');
+
+    const switched = await request(ctx.app).put(`${base}/${ruleId}`).set(auth(adminToken)).send({ excludeFrom: ['prov-cf'] });
+    expect(switched.body.data).toMatchObject({ onlyTo: null, excludeFrom: ['prov-cf'] });
+    const cleared = await request(ctx.app).put(`${base}/${ruleId}`).set(auth(adminToken)).send({ excludeFrom: [] });
+    expect(cleared.body.data).toMatchObject({ onlyTo: null, excludeFrom: null });
   });
 
   it('the old setting is gone', async () => {

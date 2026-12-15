@@ -12,7 +12,7 @@ import { isValidExclusionPattern } from '../../utils/hostnameExclusion.js';
 
 const DECISIONS = [
   'published', 'excluded', 'skip_label', 'not_managed', 'no_provider', 'tunnel',
-  'tunnel_failed', 'hands_off', 'skipped', 'error', 'not_seen',
+  'tunnel_failed', 'hands_off', 'skipped', 'no_allowed_provider', 'error', 'not_seen',
 ] as const;
 
 const listQuerySchema = z.object({

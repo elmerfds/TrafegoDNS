@@ -15,7 +15,8 @@ import type { DNSRecord, DNSRecordCreateInput, DNSRecordType, ProviderType, Prov
 import type { Logger } from 'pino';
 import { getSettingsService } from './SettingsService.js';
 import { findExclusionMatch } from '../utils/hostnameExclusion.js';
-import { envExclusions, loadExclusionPatterns } from './exclusions.js';
+import { envExclusions, loadExclusionPolicy } from './exclusions.js';
+import { providerPolicyFor, ruleForbidding, type ProviderRule } from './providerRules.js';
 import type { TunnelManager } from './TunnelManager.js';
 import { container, ServiceTokens } from '../core/ServiceContainer.js';
 import { decryptCredentials } from '../utils/credentialCrypto.js';
@@ -324,11 +325,11 @@ export class DNSManager {
     result.total = records.length;
     this.logger.info({ count: records.length }, 'Found managed records to re-sync');
 
-    const exclusionPatterns = await this.getExclusionPatterns();
+    const { globalPatterns: exclusionPatterns, providerRules } = await this.getExclusionPolicy();
 
     for (const record of records) {
       try {
-        if (findExclusionMatch(record.name, exclusionPatterns)) {
+        if (findExclusionMatch(record.name, exclusionPatterns) || ruleForbidding(record.name, record.providerId, providerRules)) {
           this.logger.debug({ hostname: record.name }, 'Skipping re-sync: hostname is excluded');
           result.unchanged++;
           continue;
@@ -745,7 +746,7 @@ export class DNSManager {
         .map((r) => `${r.providerId}:${r.name.toLowerCase()}:${r.type}`)
     );
 
-    const exclusionPatterns = await this.getExclusionPatterns();
+    const { globalPatterns: exclusionPatterns, providerRules } = await this.getExclusionPolicy();
     const excludedThisSync = new Map<string, string>();
 
     for (const hostname of hostnames) {
@@ -782,8 +783,14 @@ export class DNSManager {
           continue;
         }
 
+        // onlyTo rules pick the providers themselves and are never widened by a tunnel
+        const hostPolicy = providerPolicyFor(hostname, providerRules);
+        if (hostPolicy.onlyTo) {
+          trace.onlyTo = { patterns: hostPolicy.onlyTo.patterns, providerIds: [...hostPolicy.onlyTo.providerIds] };
+        }
+
         // Check for tunnel configuration before normal DNS processing
-        if (tunnelManager) {
+        if (tunnelManager && !hostPolicy.onlyTo) {
           const tunnelConfig = this.resolveTunnelConfig(hostname, labels, labelPrefix);
           if (tunnelConfig) {
             trace.tunnel = { name: tunnelConfig.tunnelName, service: tunnelConfig.service };
@@ -815,12 +822,15 @@ export class DNSManager {
         }
 
         // Determine which providers should handle this hostname
-        const routed = this.routeHostname(hostname, labels, labelPrefix);
+        const routed = hostPolicy.onlyTo
+          ? { targets: this.routeOnlyTo(hostname, hostPolicy.onlyTo.providerIds), via: 'rule_only_to' as const }
+          : this.routeHostname(hostname, labels, labelPrefix);
         const targetProviders = routed.targets;
         trace.routing = { via: routed.via };
 
         if (targetProviders.length === 0) {
-          trace.decision = 'no_provider';
+          // Fail closed: an onlyTo rule with no available provider publishes nowhere
+          trace.decision = hostPolicy.onlyTo ? 'no_allowed_provider' : 'no_provider';
           this.stats.skipped++;
           continue;
         }
@@ -837,6 +847,13 @@ export class DNSManager {
           if (fqdnExclusion) {
             excludedThisSync.set(fqdn, fqdnExclusion);
             trace.targets.push({ providerId, fqdn: fqdn.toLowerCase(), decision: 'excluded', pattern: fqdnExclusion });
+            this.stats.skipped++;
+            continue;
+          }
+
+          const forbiddenBy = ruleForbidding(fqdn, providerId, providerRules);
+          if (forbiddenBy) {
+            trace.targets.push({ providerId, fqdn: fqdn.toLowerCase(), decision: 'not_allowed', pattern: forbiddenBy });
             this.stats.skipped++;
             continue;
           }
@@ -956,7 +973,7 @@ export class DNSManager {
     // Read from SettingsService (database-persisted) rather than ConfigManager (env-only)
     const cleanupEnabled = getSettingsService().get<boolean>('cleanup_orphaned');
     if (cleanupEnabled && (processedHostnames.length > 0 || tunnelManagedHostnames.size > 0)) {
-      await this.cleanupOrphanedRecords(processedHostnames, tunnelFailedHostnames, exclusionPatterns);
+      await this.cleanupOrphanedRecords(processedHostnames, tunnelFailedHostnames, exclusionPatterns, providerRules);
 
       // Also cleanup orphaned tunnel ingress rules
       // Always run when tunnel manager exists — even with 0 active tunnel hostnames,
@@ -1082,16 +1099,34 @@ export class DNSManager {
   }
 
   /**
-   * Current excluded-hostname patterns (the exclusions list plus EXCLUDED_HOSTNAMES)
+   * Current exclusions: patterns excluded everywhere (the list plus EXCLUDED_HOSTNAMES) and
+   * per-provider rules (onlyTo / excludeFrom).
    */
-  private async getExclusionPatterns(): Promise<string[]> {
+  private async getExclusionPolicy(): Promise<{ globalPatterns: string[]; providerRules: ProviderRule[] }> {
     const { invalid } = envExclusions();
     const invalidKey = invalid.join(',');
     if (invalid.length > 0 && invalidKey !== this.lastInvalidExclusionWarning) {
       this.logger.warn({ invalid }, 'Ignoring invalid pattern(s) in EXCLUDED_HOSTNAMES');
     }
     this.lastInvalidExclusionWarning = invalidKey;
-    return loadExclusionPatterns();
+    return loadExclusionPolicy();
+  }
+
+  /**
+   * Providers an onlyTo rule allows for this hostname: loaded (so enabled) and whose zone holds
+   * the name. Routing labels, zones and fallback are ignored, so nothing can widen the set.
+   */
+  private routeOnlyTo(hostname: string, allowed: Set<string>): Array<{ id: string; provider: DNSProvider }> {
+    const name = hostname.toLowerCase();
+    const out: Array<{ id: string; provider: DNSProvider }> = [];
+    for (const id of allowed) {
+      const provider = this.providerInstances.get(id);
+      if (!provider) continue;
+      const zone = provider.getZoneName()?.toLowerCase();
+      if (!zone) continue;
+      if (!name.includes('.') || name === zone || name.endsWith(`.${zone}`)) out.push({ id, provider });
+    }
+    return out;
   }
 
   /**
@@ -1602,7 +1637,8 @@ export class DNSManager {
   private async cleanupOrphanedRecords(
     processedHostnames: ProcessedHostname[],
     protectedHostnames: Set<string> = new Set(),
-    exclusionPatterns: string[] = []
+    exclusionPatterns: string[] = [],
+    providerRules: ProviderRule[] = []
   ): Promise<void> {
     const db = getDatabase();
     // Read grace period from SettingsService (database-persisted) so changes survive restarts
@@ -1674,6 +1710,12 @@ export class DNSManager {
         // Excluded hostnames are never touched: not marked orphaned, not deleted, not released
         if (findExclusionMatch(normalizedHostname, exclusionPatterns)) {
           this.logger.debug({ name: record.name, providerId }, 'Skipping orphan check: hostname is excluded');
+          continue;
+        }
+
+        // A provider rule forbids this provider for this name: leave the existing record alone
+        if (ruleForbidding(normalizedHostname, providerId, providerRules)) {
+          this.logger.debug({ name: record.name, providerId }, 'Skipping orphan check: a provider rule forbids this provider');
           continue;
         }
 

@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, Edit, Lock, Plus, Search, Trash2, X } from 'lucide-react';
-import { excludedHostnamesApi, type ExcludedHostname } from '../api';
+import { excludedHostnamesApi, providersApi, type ExcludedHostname, type Provider } from '../api';
 import { Alert, Badge, Button, DataTable, Modal, ModalFooter, type DataTableColumn } from './common';
 
 export function ExcludedHostnamesTab() {
@@ -17,6 +17,11 @@ export function ExcludedHostnamesTab() {
     queryKey: ['excluded-hostnames'],
     queryFn: () => excludedHostnamesApi.list(),
   });
+  const { data: providers } = useQuery({
+    queryKey: ['providers'],
+    queryFn: () => providersApi.listProviders(),
+  });
+  const providerName = (id: string) => providers?.find((p) => p.id === id)?.name ?? id;
 
   const rows = useMemo(() => {
     const all = (data ?? []).map((r) => ({ ...r, key: r.id ?? `env:${r.pattern}` }));
@@ -43,6 +48,21 @@ export function ExcludedHostnamesTab() {
           <span className="font-medium font-mono text-gray-900 dark:text-gray-100">{row.pattern}</span>
         </div>
       ),
+    },
+    {
+      id: 'scope',
+      header: 'Applies to',
+      render: (row) =>
+        row.onlyTo ? (
+          <span className="text-sm text-gray-700 dark:text-gray-300">
+            Only {row.onlyTo.map(providerName).join(', ')}
+            <span className="block text-xs text-gray-500 dark:text-gray-400">Nowhere else, even if unavailable</span>
+          </span>
+        ) : row.excludeFrom ? (
+          <span className="text-sm text-gray-700 dark:text-gray-300">Not {row.excludeFrom.map(providerName).join(', ')}</span>
+        ) : (
+          <span className="text-sm text-gray-700 dark:text-gray-300">Every provider</span>
+        ),
     },
     {
       id: 'note',
@@ -153,7 +173,11 @@ export function ExcludedHostnamesTab() {
       </div>
 
       {editing && (
-        <ExclusionModal existing={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+        <ExclusionModal
+          existing={editing === 'new' ? null : editing}
+          providers={providers ?? []}
+          onClose={() => setEditing(null)}
+        />
       )}
 
       <Modal isOpen={deleting !== null} onClose={() => setDeleting(null)} title="Remove exclusion" size="sm">
@@ -177,17 +201,42 @@ export function ExcludedHostnamesTab() {
   );
 }
 
-function ExclusionModal({ existing, onClose }: { existing: ExcludedHostname | null; onClose: () => void }) {
+type Scope = 'everywhere' | 'onlyTo' | 'excludeFrom';
+
+function ExclusionModal({
+  existing,
+  providers,
+  onClose,
+}: {
+  existing: ExcludedHostname | null;
+  providers: Provider[];
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
   const [pattern, setPattern] = useState(existing?.pattern ?? '');
   const [note, setNote] = useState(existing?.note ?? '');
+  const [scope, setScope] = useState<Scope>(existing?.onlyTo ? 'onlyTo' : existing?.excludeFrom ? 'excludeFrom' : 'everywhere');
+  const [selected, setSelected] = useState<Set<string>>(new Set(existing?.onlyTo ?? existing?.excludeFrom ?? []));
   const [error, setError] = useState<string | null>(null);
+
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const lists = {
+    onlyTo: scope === 'onlyTo' ? [...selected] : null,
+    excludeFrom: scope === 'excludeFrom' ? [...selected] : null,
+  };
 
   const mutation = useMutation({
     mutationFn: () =>
       existing?.id
-        ? excludedHostnamesApi.update(existing.id, { pattern, note: note || null })
-        : excludedHostnamesApi.create({ pattern, note: note || undefined }),
+        ? excludedHostnamesApi.update(existing.id, { pattern, note: note || null, ...lists })
+        : excludedHostnamesApi.create({ pattern, note: note || undefined, ...lists }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['excluded-hostnames'] });
       onClose();
@@ -203,6 +252,10 @@ function ExclusionModal({ existing, onClose }: { existing: ExcludedHostname | nu
           e.preventDefault();
           if (!pattern.trim()) {
             setError('Enter a hostname or pattern');
+            return;
+          }
+          if (scope !== 'everywhere' && selected.size === 0) {
+            setError('Choose at least one provider');
             return;
           }
           mutation.mutate();
@@ -225,6 +278,43 @@ function ExclusionModal({ existing, onClose }: { existing: ExcludedHostname | nu
             autoFocus
           />
         </div>
+        <fieldset>
+          <legend className="label">Applies to</legend>
+          <div className="mt-1 space-y-2">
+            {(
+              [
+                ['everywhere', 'Every provider', 'Never published anywhere.'],
+                ['onlyTo', 'Only these providers', 'Published only to the providers you tick. If none of them is available, the name is published nowhere.'],
+                ['excludeFrom', 'Not to these providers', 'Never published to the providers you tick; routing is otherwise normal.'],
+              ] as const
+            ).map(([value, label, help]) => (
+              <label key={value} className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  type="radio"
+                  name="exclusion-scope"
+                  className="mt-1"
+                  checked={scope === value}
+                  onChange={() => setScope(value)}
+                />
+                <span>
+                  {label}
+                  <span className="block text-xs text-gray-500 dark:text-gray-400">{help}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {scope !== 'everywhere' && (
+            <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 p-3">
+              {providers.map((p) => (
+                <label key={p.id} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
+                  {p.name}
+                  {!p.enabled && <span className="text-xs text-gray-400">(disabled)</span>}
+                </label>
+              ))}
+            </div>
+          )}
+        </fieldset>
         <div>
           <label className="label" htmlFor="exclusion-note">Note (optional)</label>
           <input

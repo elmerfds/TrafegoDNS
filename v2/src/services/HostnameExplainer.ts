@@ -8,7 +8,8 @@ import { dnsRecords, hostnameOverrides, preservedHostnames, providers } from '..
 import type { DNSRecord as DbRecord } from '../database/schema/index.js';
 import { getSettingsService } from './SettingsService.js';
 import { findExclusionMatch, normalizeHostname } from '../utils/hostnameExclusion.js';
-import { loadExclusionPatterns } from './exclusions.js';
+import { loadExclusionPolicy } from './exclusions.js';
+import { providerPolicyFor, type ProviderRule } from './providerRules.js';
 import type {
   ExpectedRecord,
   HostnameDecision,
@@ -91,6 +92,10 @@ export interface HostnameExplanation {
   /** Policy that applies to the name right now, whether or not the last sync saw it. */
   policy: {
     excludedBy: string | null;
+    /** onlyTo rule(s) matching the name: the providers it may be published to, and nowhere else. */
+    onlyTo: { patterns: string[]; providers: ExplainedProvider[] } | null;
+    /** excludeFrom rules matching the name: providers it is never published to. */
+    excludedFrom: Array<{ pattern: string; provider: ExplainedProvider }>;
     preservedBy: string | null;
     override: { id: string; hostname: string } | null;
   };
@@ -104,6 +109,7 @@ interface Context {
   providers: Map<string, ExplainedProvider>;
   records: DbRecord[];
   exclusionPatterns: string[];
+  providerRules: ProviderRule[];
   preserved: string[];
   overrides: Array<{ id: string; hostname: string; enabled: boolean }>;
   cleanupEnabled: boolean;
@@ -200,7 +206,7 @@ async function loadContext(trace: SyncTrace | null, liveProviders: Map<string, P
     trace,
     providers: providerMap,
     records,
-    exclusionPatterns: await loadExclusionPatterns(),
+    ...(await loadExclusionPolicy().then((p) => ({ exclusionPatterns: p.globalPatterns, providerRules: p.providerRules }))),
     preserved: preserved.map((p) => p.hostname.toLowerCase()),
     overrides: overrides.map((o) => ({ ...o, hostname: o.hostname.toLowerCase() })),
     cleanupEnabled: settings.get<boolean>('cleanup_orphaned') === true,
@@ -310,6 +316,31 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
     .map((r) => ({ ...explainRecord(r, ctx), provider: providerView(ctx, r.providerId) }));
 
   const excludedBy = matchPattern(name, ctx.exclusionPatterns);
+  const rulePolicy = providerPolicyFor(name, ctx.providerRules);
+  const forbidden = (providerId: string): boolean =>
+    (rulePolicy.onlyTo !== null && !rulePolicy.onlyTo.providerIds.has(providerId)) || rulePolicy.excludedFrom.has(providerId);
+  for (const t of targets) {
+    if (t.decision === 'not_allowed' && t.record) {
+      warnings.push(
+        `A provider rule forbids ${t.provider.name ?? t.provider.id} for this name, but a record still exists there. TrafegoDNS will not remove it; delete it at the provider if it should go.`
+      );
+    }
+  }
+  for (const r of otherRecords) {
+    if ((rulePolicy.onlyTo || rulePolicy.excludedFrom.size > 0) && forbidden(r.provider.id)) {
+      warnings.push(
+        `A provider rule forbids ${r.provider.name ?? r.provider.id} for this name, but a record still exists there. TrafegoDNS will not remove it; delete it at the provider if it should go.`
+      );
+    }
+  }
+  if (rulePolicy.onlyTo) {
+    for (const id of rulePolicy.onlyTo.providerIds) {
+      const p = providerView(ctx, id);
+      if (!p.enabled || p.zone === null) {
+        warnings.push(`${p.name ?? id} is the only provider allowed for this name and is ${!p.enabled ? 'disabled' : 'not loaded'}, so the name is published nowhere.`);
+      }
+    }
+  }
   const preservedBy = matchPattern(name, ctx.preserved);
   const overrideRow =
     ctx.overrides.find((o) => o.enabled && o.hostname === name) ??
@@ -356,6 +387,10 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
     otherRecords,
     policy: {
       excludedBy,
+      onlyTo: rulePolicy.onlyTo
+        ? { patterns: rulePolicy.onlyTo.patterns, providers: [...rulePolicy.onlyTo.providerIds].map((id) => providerView(ctx, id)) }
+        : null,
+      excludedFrom: [...rulePolicy.excludedFrom].map(([id, pattern]) => ({ pattern, provider: providerView(ctx, id) })),
       preservedBy,
       override: overrideRow ? { id: overrideRow.id, hostname: overrideRow.hostname } : null,
     },

@@ -37,8 +37,8 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
     {
       "provider": { "id": "…", "name": "cloudflare", "type": "cloudflare", "zone": "example.com", "enabled": true },
       "fqdn": "grafana.example.com",
-      "decision": "publish",                  // publish | excluded | self_reference | hands_off
-      "pattern": "…",                         // only when decision is excluded
+      "decision": "publish",                  // publish | excluded | self_reference | hands_off | not_allowed
+      "pattern": "…",                         // only when decision is excluded or not_allowed
       "expected": { "type": "CNAME", "content": "example.com", "ttl": 1, "proxied": true },  // null if not computed
       "outcome": "unchanged",                 // created | updated | unchanged | failed | pending | null
       "error": "…",                           // only when outcome is failed
@@ -50,6 +50,8 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
   "otherRecords": [ Record & { "provider": Provider } ],  // on file, but no target accounts for them
   "policy": {
     "excludedBy": "*.home.example.com",       // pattern, or null (evaluated now, seen or not)
+    "onlyTo": { "patterns": ["*.home.example.com"], "providers": [Provider] },  // or null
+    "excludedFrom": [{ "pattern": "app.example.com", "provider": Provider }],
     "preservedBy": null,                      // preserved-hostname pattern, or null
     "override": { "id": "…", "hostname": "grafana.example.com" }  // or null
   },
@@ -88,6 +90,7 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
 | `tunnel_failed` | tunnel routing failed this sync; existing records are kept |
 | `hands_off` | every target record was released by a user or created through the API |
 | `skipped` | every target was skipped; see each target's decision |
+| `no_allowed_provider` | provider rules leave no provider (onlyTo target unavailable, or every routed provider excluded); published nowhere |
 | `error` | processing failed; `reason` holds the error |
 | `not_seen` | not in the last sync (may still have records under `otherRecords`) |
 
@@ -96,7 +99,8 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
 `label_providers` (`dns.providers=`), `label_provider_id` (`dns.provider.id=`),
 `label_provider` (`dns.provider=`), `zone` (most specific zone only), `zone_all` (every
 matching zone, `DNS_MULTI_PROVIDER_SAME_ZONE=true`), `fallback` (default provider,
-`auto-with-fallback`), `default_only`, `none`.
+`auto-with-fallback`), `default_only`, `rule_only_to` (an onlyTo rule chose the providers;
+labels and zones ignored), `none`.
 
 ### `GET /hostnames`
 
@@ -140,6 +144,8 @@ deletes it. The explain endpoint warns about that case.
 {
   "id": "…",                      // null for EXCLUDED_HOSTNAMES patterns
   "pattern": "*.home.example.com",
+  "onlyTo": ["<provider id>"],    // or null: publish only to these (see Provider rules)
+  "excludeFrom": null,            // or provider ids: never publish to these
   "note": "local only",           // or null
   "createdBy": "api-key:gatehouse", // "api-key:<key name>", a username, "migration", or null
   "source": "list",               // list (editable) | env (EXCLUDED_HOSTNAMES, read-only)
@@ -152,8 +158,8 @@ deletes it. The explain endpoint warns about that case.
 | GET | `/excluded-hostnames` | read | | `ExclusionRule[]`, `meta: { total, invalidEnvPatterns: string[], unmigratedPatterns: string[] }` |
 | DELETE | `/excluded-hostnames/unmigrated` | write | | `{ cleared: string[] }`: dismiss `unmigratedPatterns` |
 | GET | `/excluded-hostnames/:id` | read | | `ExclusionRule` |
-| POST | `/excluded-hostnames` | write | `{ pattern, note? }` | 201 `ExclusionRule`; 409 if the pattern is already listed; 400 if invalid |
-| PUT | `/excluded-hostnames/:id` | write | `{ pattern?, note? }` (note may be null) | `ExclusionRule` |
+| POST | `/excluded-hostnames` | write | `{ pattern, note?, onlyTo?, excludeFrom? }` | 201 `ExclusionRule`; 409 if the pattern is already listed; 400 if invalid |
+| PUT | `/excluded-hostnames/:id` | write | `{ pattern?, note?, onlyTo?, excludeFrom? }` (note and lists may be null) | `ExclusionRule` |
 | DELETE | `/excluded-hostnames/:id` | write | | the removed `ExclusionRule` |
 
 `unmigratedPatterns` lists entries of the old `excluded_hostnames` setting that were not valid
@@ -162,3 +168,29 @@ corrected entry first if one was meant.
 
 Every write is in the audit log with resource type `excluded_hostname`, and updates record
 the before and after values, so a client can undo its own change by restoring them.
+
+### Provider rules
+
+An entry with `onlyTo` or `excludeFrom` limits providers instead of excluding the name
+everywhere. Lists take provider ids or names (resolved to ids when saved; unknown ones are a
+400). An entry has at most one of the two; setting one on update clears the other, and `[]` or
+`null` clears it.
+
+- **`onlyTo`**: matching names go only to these providers, ignoring routing labels, zone
+  routing and fallback. A listed provider is used only if it is enabled and its zone holds the
+  name. **Fails closed:** if none is available, the name is published nowhere
+  (`decision: "no_allowed_provider"`, with a warning naming the unavailable provider). When
+  several onlyTo entries match, only providers in all of them are allowed. Names matching an
+  onlyTo entry are never routed through a Cloudflare tunnel.
+- **`excludeFrom`**: matching names are never published to these providers; routing is
+  otherwise normal.
+
+A record that already exists at a provider a rule forbids is left alone: not updated, not
+deleted, not marked orphaned. The explain endpoint warns about it.
+
+Example: keep `*.home.example.com` on local DNS only:
+
+```http
+POST /api/v1/excluded-hostnames
+{ "pattern": "*.home.example.com", "onlyTo": ["dns29"], "note": "LAN only" }
+```

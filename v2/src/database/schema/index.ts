@@ -241,11 +241,15 @@ export const hostnameOverrides = sqliteTable('hostname_overrides', {
  * Excluded Hostnames table
  * Patterns TrafegoDNS never creates, updates or deletes records for (exact names or *.zone).
  * EXCLUDED_HOSTNAMES in the environment adds read-only patterns on top of these rows.
+ * A row with onlyTo or excludeFrom limits providers instead of excluding the name everywhere.
  */
 export const excludedHostnames = sqliteTable('excluded_hostnames', {
   id: text('id').primaryKey(),
   pattern: text('pattern').notNull().unique(), // normalized: lowercase, no trailing dot
   note: text('note'),
+  // Per-provider rules (provider ids). Neither set: excluded everywhere. Only one may be set.
+  onlyTo: text('only_to', { mode: 'json' }).$type<string[]>(), // publish only to these (fail closed)
+  excludeFrom: text('exclude_from', { mode: 'json' }).$type<string[]>(), // never publish to these
   createdBy: text('created_by'), // username or API key name that added it
   ...timestamps,
 });

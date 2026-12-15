@@ -6,11 +6,16 @@ import { getDatabase } from '../database/connection.js';
 import { excludedHostnames, settings } from '../database/schema/index.js';
 import { eq } from 'drizzle-orm';
 import { parseExclusionPatterns } from '../utils/hostnameExclusion.js';
+import type { ProviderRule } from './providerRules.js';
 
 export interface ExclusionRule {
   /** null for patterns from the environment. */
   id: string | null;
   pattern: string;
+  /** Publish matching names only to these provider ids (fail closed). null: not a provider rule. */
+  onlyTo: string[] | null;
+  /** Never publish matching names to these provider ids. null: not a provider rule. */
+  excludeFrom: string[] | null;
   note: string | null;
   createdBy: string | null;
   /** list: editable through the API. env: from EXCLUDED_HOSTNAMES, read-only. */
@@ -30,23 +35,31 @@ export async function loadExclusionRules(): Promise<ExclusionRule[]> {
   const rules: ExclusionRule[] = rows.map((r) => ({
     id: r.id,
     pattern: r.pattern,
+    onlyTo: r.onlyTo ?? null,
+    excludeFrom: r.excludeFrom ?? null,
     note: r.note,
     createdBy: r.createdBy,
     source: 'list',
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   }));
-  const listed = new Set(rules.map((r) => r.pattern));
+  const listed = new Set(rules.filter((r) => !r.onlyTo && !r.excludeFrom).map((r) => r.pattern));
   for (const pattern of envExclusions().patterns) {
     if (listed.has(pattern)) continue;
-    rules.push({ id: null, pattern, note: null, createdBy: null, source: 'env', createdAt: null, updatedAt: null });
+    rules.push({ id: null, pattern, onlyTo: null, excludeFrom: null, note: null, createdBy: null, source: 'env', createdAt: null, updatedAt: null });
   }
   return rules;
 }
 
-/** Just the patterns, for matching. */
-export async function loadExclusionPatterns(): Promise<string[]> {
-  return (await loadExclusionRules()).map((r) => r.pattern);
+/** Rules split for matching: patterns excluded everywhere, and per-provider rules. */
+export async function loadExclusionPolicy(): Promise<{ globalPatterns: string[]; providerRules: ProviderRule[] }> {
+  const rules = await loadExclusionRules();
+  return {
+    globalPatterns: rules.filter((r) => !r.onlyTo && !r.excludeFrom).map((r) => r.pattern),
+    providerRules: rules
+      .filter((r) => r.onlyTo || r.excludeFrom)
+      .map((r) => ({ pattern: r.pattern, onlyTo: r.onlyTo, excludeFrom: r.excludeFrom })),
+  };
 }
 
 const UNMIGRATED_KEY = 'excluded_hostnames_unmigrated';
