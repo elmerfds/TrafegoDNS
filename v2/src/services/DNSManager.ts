@@ -14,6 +14,7 @@ import type { ConfigManager } from '../config/ConfigManager.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordType, ProviderType, ProviderDefaults, SettingSource } from '../types/index.js';
 import type { Logger } from 'pino';
 import { getSettingsService } from './SettingsService.js';
+import { parseExclusionPatterns, findExclusionMatch } from '../utils/hostnameExclusion.js';
 import type { TunnelManager } from './TunnelManager.js';
 import { container, ServiceTokens } from '../core/ServiceContainer.js';
 import { decryptCredentials } from '../utils/credentialCrypto.js';
@@ -101,6 +102,10 @@ export class DNSManager {
   private lastRecordLabels: Map<string, Record<string, string>> = new Map();
   private syncCount: number = 0;
   private lastLoggedHostnameCount: number = 0;
+  /** Hostnames already reported at info level as excluded (so each is announced once) */
+  private announcedExclusions: Set<string> = new Set();
+  /** Last invalid excluded_hostnames value warned about (so the warning is not repeated every poll) */
+  private lastInvalidExclusionWarning: string = '';
 
   constructor(config: ConfigManager) {
     this.config = config;
@@ -301,8 +306,16 @@ export class DNSManager {
     result.total = records.length;
     this.logger.info({ count: records.length }, 'Found managed records to re-sync');
 
+    const exclusionPatterns = this.getExclusionPatterns();
+
     for (const record of records) {
       try {
+        if (findExclusionMatch(record.name, exclusionPatterns)) {
+          this.logger.debug({ hostname: record.name }, 'Skipping re-sync: hostname is excluded');
+          result.unchanged++;
+          continue;
+        }
+
         const provider = this.providerInstances.get(record.providerId);
         if (!provider) {
           this.logger.warn({ providerId: record.providerId, hostname: record.name }, 'Provider not found for record');
@@ -683,9 +696,20 @@ export class DNSManager {
         .map((r) => `${r.providerId}:${r.name.toLowerCase()}:${r.type}`)
     );
 
+    const exclusionPatterns = this.getExclusionPatterns();
+    const excludedThisSync = new Map<string, string>();
+
     for (const hostname of hostnames) {
       try {
         this.stats.total++;
+
+        // Excluded hostnames are never published, from any source (checked before labels/tunnels)
+        const rawExclusion = this.matchExclusion(hostname, exclusionPatterns);
+        if (rawExclusion) {
+          excludedThisSync.set(hostname, rawExclusion);
+          this.stats.skipped++;
+          continue;
+        }
 
         // Get labels for this hostname
         const labels = containerLabels[hostname] ?? {};
@@ -739,6 +763,14 @@ export class DNSManager {
 
           // Create fully qualified domain name
           const fqdn = this.ensureFqdn(hostname, providerZone);
+
+          // Short names become FQDNs per provider zone: check the exclusion list again
+          const fqdnExclusion = this.matchExclusion(fqdn, exclusionPatterns);
+          if (fqdnExclusion) {
+            excludedThisSync.set(fqdn, fqdnExclusion);
+            this.stats.skipped++;
+            continue;
+          }
 
           // Extract DNS config from labels (provider-specific content if needed)
           const recordConfig = this.extractDnsConfig(fqdn, labels, labelPrefix, provider);
@@ -810,6 +842,13 @@ export class DNSManager {
 
     this.lastRecordLabels = recordLabels;
 
+    if (excludedThisSync.size > 0) {
+      this.logger.debug(
+        { count: excludedThisSync.size, excluded: Object.fromEntries(excludedThisSync) },
+        'Skipped excluded hostnames'
+      );
+    }
+
     // Log stats
     this.logStats();
 
@@ -817,14 +856,18 @@ export class DNSManager {
     // Read from SettingsService (database-persisted) rather than ConfigManager (env-only)
     const cleanupEnabled = getSettingsService().get<boolean>('cleanup_orphaned');
     if (cleanupEnabled && (processedHostnames.length > 0 || tunnelManagedHostnames.size > 0)) {
-      await this.cleanupOrphanedRecords(processedHostnames, tunnelFailedHostnames);
+      await this.cleanupOrphanedRecords(processedHostnames, tunnelFailedHostnames, exclusionPatterns);
 
       // Also cleanup orphaned tunnel ingress rules
       // Always run when tunnel manager exists — even with 0 active tunnel hostnames,
       // we need to mark/remove previously auto-managed rules that are now orphaned
       if (tunnelManager) {
         const gracePeriodMinutes = getSettingsService().get<number>('cleanup_grace_period');
-        await tunnelManager.cleanupOrphanedIngressRules(tunnelManagedHostnames, gracePeriodMinutes);
+        await tunnelManager.cleanupOrphanedIngressRules(
+          tunnelManagedHostnames,
+          gracePeriodMinutes,
+          (name) => findExclusionMatch(name, exclusionPatterns) !== undefined
+        );
       }
     }
 
@@ -936,6 +979,36 @@ export class DNSManager {
     }
 
     return config;
+  }
+
+  /**
+   * Current excluded-hostname patterns (excluded_hostnames setting, seeded by EXCLUDED_HOSTNAMES)
+   */
+  private getExclusionPatterns(): string[] {
+    const raw = getSettingsService().get<string>('excluded_hostnames');
+    const { patterns, invalid } = parseExclusionPatterns(raw);
+    const invalidKey = invalid.join(',');
+    if (invalid.length > 0 && invalidKey !== this.lastInvalidExclusionWarning) {
+      this.logger.warn({ invalid }, 'Ignoring invalid excluded hostname pattern(s)');
+    }
+    this.lastInvalidExclusionWarning = invalidKey;
+    return patterns;
+  }
+
+  /**
+   * Return the pattern excluding this hostname (or undefined). Announces each newly excluded
+   * hostname once at info level.
+   */
+  private matchExclusion(hostname: string, patterns: string[]): string | undefined {
+    const pattern = findExclusionMatch(hostname, patterns);
+    if (pattern) {
+      const key = hostname.toLowerCase();
+      if (!this.announcedExclusions.has(key)) {
+        this.announcedExclusions.add(key);
+        this.logger.info({ hostname, pattern }, 'Hostname excluded: TrafegoDNS will not create, update or delete its records');
+      }
+    }
+    return pattern;
   }
 
   /**
@@ -1429,7 +1502,8 @@ export class DNSManager {
    */
   private async cleanupOrphanedRecords(
     processedHostnames: ProcessedHostname[],
-    protectedHostnames: Set<string> = new Set()
+    protectedHostnames: Set<string> = new Set(),
+    exclusionPatterns: string[] = []
   ): Promise<void> {
     const db = getDatabase();
     // Read grace period from SettingsService (database-persisted) so changes survive restarts
@@ -1497,6 +1571,12 @@ export class DNSManager {
         const normalizedHostname = record.name.toLowerCase();
         const isActive = activeHostnames.has(normalizedHostname);
         const isPreserved = this.isHostnamePreserved(normalizedHostname, preservedPatterns);
+
+        // Excluded hostnames are never touched: not marked orphaned, not deleted, not released
+        if (findExclusionMatch(normalizedHostname, exclusionPatterns)) {
+          this.logger.debug({ name: record.name, providerId }, 'Skipping orphan check: hostname is excluded');
+          continue;
+        }
 
         // Skip unmanaged records - they were pre-existing and should never be deleted
         if (!record.managed) {

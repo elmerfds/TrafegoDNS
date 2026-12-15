@@ -222,6 +222,7 @@ npm start
 | `DNS_DEFAULT_TTL` | Default TTL | `1` |
 | `DNS_DEFAULT_PROXIED` | Default proxied status | `true` |
 | `DNS_DEFAULT_MANAGE` | Default manage status | `true` |
+| `EXCLUDED_HOSTNAMES` | Hostname patterns never published (see [Excluded Hostnames](#excluded-hostnames)) | _(empty)_ |
 
 ### Webhooks
 
@@ -349,6 +350,30 @@ labels:
 labels:
   - "dns.providers=all"
 ```
+
+## Excluded Hostnames
+
+Some names should never reach a public DNS provider, for example local-only services resolved by your
+home DNS. Traefik file-provider routers have no labels, so `dns.skip=true` cannot opt them out.
+List them in `EXCLUDED_HOSTNAMES` (or **Settings → DNS → Excluded Hostnames** in the web UI):
+
+```env
+EXCLUDED_HOSTNAMES=*.home.example.com,grafana.internal.example.com
+```
+
+- **Exact names** match only that name.
+- **Leading wildcards** (`*.home.example.com`) match any depth below `home.example.com`
+  (`nas.home.example.com`, `a.b.home.example.com`), but **not** `home.example.com` itself.
+- Matching is case-insensitive and ignores a trailing dot. Separate entries with commas.
+
+A matching hostname is never created, updated or deleted by TrafegoDNS, whatever its source (Traefik
+routers, container labels, direct mode). Orphan cleanup and force re-sync also leave existing matching
+records alone, including ones you created by hand. Records you edit yourself through the API or web UI
+are not blocked. The first time a hostname is skipped, TrafegoDNS logs it at `info` with the pattern
+that excluded it. Each poll logs a `debug` summary.
+
+As with other settings, a value saved in the web UI takes precedence over the environment variable;
+resetting the setting falls back to `EXCLUDED_HOSTNAMES`.
 
 ## Security Features
 

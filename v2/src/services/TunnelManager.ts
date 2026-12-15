@@ -703,7 +703,8 @@ export class TunnelManager {
    */
   async cleanupOrphanedIngressRules(
     activeHostnames: Set<string>,
-    gracePeriodMinutes: number
+    gracePeriodMinutes: number,
+    isExcluded: (hostname: string) => boolean = () => false
   ): Promise<void> {
     if (!this.tunnelProvider) return;
 
@@ -718,6 +719,9 @@ export class TunnelManager {
       .where(eq(tunnelIngressRules.source, 'auto'));
 
     for (const rule of autoRules) {
+      // Excluded hostnames are never modified or removed
+      if (isExcluded(rule.hostname)) continue;
+
       const isActive = activeHostnames.has(rule.hostname.toLowerCase());
 
       if (isActive) {
