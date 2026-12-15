@@ -33,6 +33,10 @@ export const EventTypes = {
   DNS_SYNC_STARTED: 'dns:sync:started',
   DNS_SYNC_COMPLETED: 'dns:sync:completed',
 
+  // Hostname decision events (from the per-sync decision trace)
+  HOSTNAME_DECISION_CHANGED: 'hostname:decision:changed',
+  HOSTNAME_EXCLUDED: 'hostname:excluded',
+
   // Tunnel events
   TUNNEL_CREATED: 'tunnel:created',
   TUNNEL_UPDATED: 'tunnel:updated',
@@ -77,10 +81,12 @@ export interface EventPayloadMap {
   [EventTypes.DOCKER_CONTAINER_STOPPED]: { containerId: string; containerName: string };
   [EventTypes.DOCKER_LABELS_UPDATED]: { containerId: string; labels: Record<string, string> };
   [EventTypes.DNS_RECORDS_UPDATED]: { stats: DNSStats; processedHostnames: string[] };
-  [EventTypes.DNS_RECORD_CREATED]: { record: DNSRecordEvent; providerId: string };
-  [EventTypes.DNS_RECORD_UPDATED]: { record: DNSRecordEvent; providerId: string };
-  [EventTypes.DNS_RECORD_DELETED]: { record: DNSRecordEvent; providerId: string };
-  [EventTypes.DNS_RECORD_ORPHANED]: { record: DNSRecordEvent; gracePeriodMinutes: number };
+  [EventTypes.DNS_RECORD_CREATED]: RecordEventContext & { record: DNSRecordEvent; providerId: string };
+  [EventTypes.DNS_RECORD_UPDATED]: RecordEventContext & { record: DNSRecordEvent; providerId: string };
+  [EventTypes.DNS_RECORD_DELETED]: RecordEventContext & { record: DNSRecordEvent; providerId: string };
+  [EventTypes.DNS_RECORD_ORPHANED]: RecordEventContext & { record: DNSRecordEvent; providerId?: string; gracePeriodMinutes: number };
+  [EventTypes.HOSTNAME_DECISION_CHANGED]: HostnameDecisionEvent;
+  [EventTypes.HOSTNAME_EXCLUDED]: HostnameDecisionEvent & { pattern: string };
   [EventTypes.DNS_CACHE_REFRESHED]: { providerId: string; recordCount: number };
   [EventTypes.DNS_SYNC_STARTED]: { providerId: string };
   [EventTypes.DNS_SYNC_COMPLETED]: {
@@ -112,12 +118,34 @@ interface DNSStats {
   total: number;
 }
 
-interface DNSRecordEvent {
+/**
+ * Why a record event happened and where its hostname came from (webhook payload fields).
+ *  reason:  created | drift (the record differed from what TrafegoDNS expects and was updated)
+ *           | hostname_gone (marked orphaned) | orphan_cleanup (deleted after the grace period)
+ *  source:  traefik (a router), container (a container label, direct mode), or the record's
+ *           stored source when the hostname is no longer seen
+ */
+export type RecordEventContext = {
+  reason?: 'created' | 'drift' | 'hostname_gone' | 'orphan_cleanup';
+  source?: { kind: string; router?: string };
+};
+
+/** A hostname's decision changed between two syncs. previous/decision may be not_seen. */
+export type HostnameDecisionEvent = {
+  hostname: string;
+  previous: string;
+  decision: string;
+  reason: string;
+  pattern?: string;
+  targets: Array<{ providerId: string; fqdn: string; decision: string }>;
+};
+
+type DNSRecordEvent = {
   id?: string;
   type: string;
   name: string;
   content: string;
-}
+};
 
 type EventHandler<T extends EventType> = (data: EventPayloadMap[T]) => void | Promise<void>;
 

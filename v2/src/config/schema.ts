@@ -143,6 +143,8 @@ export const webhookEventTypeSchema = z.enum([
   'tunnel.deployed',
   'system.sync.completed',
   'system.error',
+  'hostname.decision_changed',
+  'hostname.excluded',
 ]);
 
 export const webhookConfigSchema = z.object({

@@ -16,6 +16,8 @@ const WEBHOOK_EVENTS: { value: WebhookEventType; label: string }[] = [
   { value: 'tunnel.deployed', label: 'Tunnel Deployed' },
   { value: 'system.sync.completed', label: 'Sync Completed' },
   { value: 'system.error', label: 'System Error' },
+  { value: 'hostname.decision_changed', label: 'Hostname Decision Changed' },
+  { value: 'hostname.excluded', label: 'Hostname Excluded' },
 ];
 
 export function WebhooksPage() {

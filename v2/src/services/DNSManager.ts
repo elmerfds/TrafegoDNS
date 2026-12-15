@@ -120,6 +120,8 @@ export class DNSManager {
   /** Decision trace of the most recent completed sync (see hostnameDecisions.ts). */
   private lastTrace: SyncTrace | null = null;
   private syncQueue: Promise<unknown> = Promise.resolve();
+  /** Where each FQDN published this sync came from, for record event payloads. */
+  private originsByFqdn: Map<string, HostnameOrigin[]> = new Map();
 
   constructor(config: ConfigManager) {
     this.config = config;
@@ -280,6 +282,13 @@ export class DNSManager {
   /**
    * Get all enabled providers
    */
+  /** Where a published name came from, for event payloads (first origin; traefik if unknown). */
+  private eventSource(name: string): { kind: string; router?: string } {
+    const origin = this.originsByFqdn.get(name.toLowerCase())?.[0];
+    if (!origin) return { kind: 'traefik' };
+    return origin.router ? { kind: origin.kind, router: origin.router } : { kind: origin.kind };
+  }
+
   /** Decision trace of the most recent completed sync, or null before the first sync. */
   getLastSyncTrace(): SyncTrace | null {
     return this.lastTrace;
@@ -696,6 +705,7 @@ export class DNSManager {
   ): Promise<{ stats: DNSManagerStats; processedHostnames: ProcessedHostname[] }> {
     this.syncCount++;
     const traces = new Map<string, HostnameTrace>();
+    const originsByFqdn = new Map<string, HostnameOrigin[]>();
     // Published targets by provider:fqdn:type, so batch outcomes can be written back
     const publishedTargets = new Map<string, TargetTrace>();
 
@@ -925,6 +935,7 @@ export class DNSManager {
           }
 
           const target: TargetTrace = { providerId, fqdn: fqdn.toLowerCase(), decision: 'publish', expected, outcome: 'pending' };
+          originsByFqdn.set(fqdn.toLowerCase(), trace.origins);
           trace.targets.push(target);
           publishedTargets.set(`${providerId}:${fqdn.toLowerCase()}:${recordConfig.type}`, target);
 
@@ -956,6 +967,8 @@ export class DNSManager {
       }
     }
 
+    this.originsByFqdn = originsByFqdn;
+
     // Process each provider's records
     for (const [providerId, group] of providerGroups) {
       if (group.records.length === 0) continue;
@@ -972,6 +985,15 @@ export class DNSManager {
 
         // Track records in database
         await this.trackRecords(result, providerId);
+
+        eventBus.publish(EventTypes.DNS_SYNC_COMPLETED, {
+          providerId,
+          recordsProcessed: group.records.length,
+          recordsCreated: result.created.length,
+          recordsUpdated: result.updated.length,
+          recordsDeleted: 0,
+          errors: result.errors.map((e) => `${e.record.name} (${e.record.type}): ${e.error}`),
+        });
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         const errorStack = error instanceof Error ? error.stack : undefined;
@@ -996,7 +1018,9 @@ export class DNSManager {
     for (const trace of traces.values()) {
       if (!trace.reason) trace.reason = describeDecision(trace);
     }
+    const previousTrace = this.lastTrace;
     this.lastTrace = { syncedAt: new Date(), hostnames: traces };
+    publishDecisionChanges(previousTrace, this.lastTrace);
 
     this.lastRecordLabels = recordLabels;
 
@@ -1613,11 +1637,22 @@ export class DNSManager {
           content: record.content,
         },
         providerId,
+        reason: 'created',
+        source: this.eventSource(record.name),
       });
     }
 
     // Upsert updated and unchanged records
     // (unchanged records may exist at provider but not in our database - e.g., fresh v2 install)
+    for (const record of result.updated) {
+      eventBus.publish(EventTypes.DNS_RECORD_UPDATED, {
+        record: { type: record.type, name: record.name, content: record.content },
+        providerId,
+        reason: 'drift',
+        source: this.eventSource(record.name),
+      });
+    }
+
     for (const record of [...result.updated, ...result.unchanged]) {
       if (record.id) {
         // First try to find by externalId (works for providers with stable IDs like DigitalOcean/Cloudflare).
@@ -1841,7 +1876,10 @@ export class DNSManager {
                 name: record.name,
                 content: record.content,
               },
+              providerId,
               gracePeriodMinutes,
+              reason: 'hostname_gone',
+              source: { kind: record.source },
             });
           } else if (new Date(record.orphanedAt) < cutoffTime && record.ownership === 'adopted') {
             // Grace period elapsed for a record we adopted (it existed before TrafegoDNS
@@ -1872,6 +1910,8 @@ export class DNSManager {
                   content: record.content,
                 },
                 providerId,
+                reason: 'orphan_cleanup',
+                source: { kind: record.source },
               });
             } catch (error) {
               this.logger.error({ error, name: record.name }, 'Failed to delete orphaned record');
@@ -2018,4 +2058,42 @@ function recordBatchOutcomes(targets: Map<string, TargetTrace>, providerId: stri
   for (const r of result.updated) mark(r.name, r.type, 'updated');
   for (const r of result.unchanged) mark(r.name, r.type, 'unchanged');
   for (const e of result.errors) mark(e.record.name, e.record.type, 'failed', e.error);
+}
+
+/**
+ * Publish hostname.decision_changed for every hostname whose decision differs from the
+ * previous sync (including names that appeared or disappeared, as not_seen), and
+ * hostname.excluded when a name newly becomes excluded. Nothing on the first sync after
+ * start, so a restart does not replay every name.
+ */
+function publishDecisionChanges(previous: SyncTrace | null, current: SyncTrace): void {
+  if (!previous) return;
+  const summary = (t: HostnameTrace) => t.targets.map((x) => ({ providerId: x.providerId, fqdn: x.fqdn, decision: x.decision }));
+  for (const [name, now] of current.hostnames) {
+    const before = previous.hostnames.get(name);
+    const previousDecision = before?.decision ?? 'not_seen';
+    if (previousDecision === now.decision) continue;
+    const payload = {
+      hostname: name,
+      previous: previousDecision,
+      decision: now.decision,
+      reason: now.reason,
+      ...(now.pattern ? { pattern: now.pattern } : {}),
+      targets: summary(now),
+    };
+    eventBus.publish(EventTypes.HOSTNAME_DECISION_CHANGED, payload);
+    if (now.decision === 'excluded' && now.pattern) {
+      eventBus.publish(EventTypes.HOSTNAME_EXCLUDED, { ...payload, pattern: now.pattern });
+    }
+  }
+  for (const [name, before] of previous.hostnames) {
+    if (current.hostnames.has(name)) continue;
+    eventBus.publish(EventTypes.HOSTNAME_DECISION_CHANGED, {
+      hostname: name,
+      previous: before.decision,
+      decision: 'not_seen',
+      reason: 'No longer seen by any monitor.',
+      targets: [],
+    });
+  }
 }

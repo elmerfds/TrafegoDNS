@@ -145,7 +145,9 @@ export type WebhookEventType =
   | 'tunnel.created'
   | 'tunnel.deployed'
   | 'system.sync.completed'
-  | 'system.error';
+  | 'system.error'
+  | 'hostname.decision_changed'
+  | 'hostname.excluded';
 
 export interface Webhook {
   id?: string;
