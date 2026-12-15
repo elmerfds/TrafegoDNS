@@ -15,7 +15,7 @@ import type { DNSRecord, DNSRecordCreateInput, DNSRecordType, ProviderType, Prov
 import type { Logger } from 'pino';
 import { getSettingsService } from './SettingsService.js';
 import { findExclusionMatch } from '../utils/hostnameExclusion.js';
-import { envExclusions, loadExclusionPolicy } from './exclusions.js';
+import { envExclusions, loadExclusionPolicy, withExclusionLock } from './exclusions.js';
 import { providerPolicyFor, ruleForbidding, type ProviderRule } from './providerRules.js';
 import type { TunnelManager } from './TunnelManager.js';
 import { container, ServiceTokens } from '../core/ServiceContainer.js';
@@ -667,7 +667,8 @@ export class DNSManager {
     origins: Record<string, HostnameOrigin[]> = {}
   ): Promise<{ stats: DNSManagerStats; processedHostnames: ProcessedHostname[] }> {
     // One sync at a time, in the order they were requested
-    const run = this.syncQueue.then(() => this.runSync(hostnames, containerLabels, origins));
+    // Rules cannot change between reading them and the last write of a sync
+    const run = this.syncQueue.then(() => withExclusionLock(() => this.runSync(hostnames, containerLabels, origins)));
     this.syncQueue = run.catch(() => undefined);
     return run;
   }
@@ -790,10 +791,39 @@ export class DNSManager {
         }
 
         // Check for tunnel configuration before normal DNS processing
-        if (tunnelManager && !hostPolicy.onlyTo) {
-          const tunnelConfig = this.resolveTunnelConfig(hostname, labels, labelPrefix);
-          if (tunnelConfig) {
-            trace.tunnel = { name: tunnelConfig.tunnelName, service: tunnelConfig.service };
+        const tunnelConfig = tunnelManager ? this.resolveTunnelConfig(hostname, labels, labelPrefix) : null;
+        if (tunnelManager && tunnelConfig) {
+          trace.tunnel = { name: tunnelConfig.tunnelName, service: tunnelConfig.service };
+          // The tunnel writes a CNAME at its own provider: rules for that provider apply to it,
+          // checked on the FQDN so short names match zone patterns. A tunnel-routed name the rules
+          // keep off the tunnel's provider is published nowhere: it never falls back to a direct
+          // record, which would point at the origin instead of the tunnel.
+          const tunnelProviderId = tunnelManager.getProviderId();
+          const tunnelFqdn = this.tunnelFqdn(hostname, tunnelProviderId);
+          const tunnelForbiddenBy = tunnelProviderId
+            ? ruleForbidding(tunnelFqdn, tunnelProviderId, providerRules) ??
+              ruleForbidding(hostname, tunnelProviderId, providerRules)
+            : undefined;
+          if (tunnelForbiddenBy) {
+            if (!trace.onlyTo) {
+              const fqdnPolicy = providerPolicyFor(tunnelFqdn, providerRules);
+              if (fqdnPolicy.onlyTo) {
+                trace.onlyTo = { patterns: fqdnPolicy.onlyTo.patterns, providerIds: [...fqdnPolicy.onlyTo.providerIds] };
+              }
+            }
+            trace.decision = 'no_allowed_provider';
+            trace.pattern = tunnelForbiddenBy;
+            trace.routing = { via: 'tunnel' };
+            trace.targets.push({
+              providerId: tunnelProviderId!,
+              fqdn: tunnelFqdn.toLowerCase(),
+              decision: 'not_allowed',
+              pattern: tunnelForbiddenBy,
+            });
+            this.stats.skipped++;
+            continue;
+          }
+          {
             try {
               await tunnelManager.ensureIngressRule(
                 tunnelConfig.tunnelName,
@@ -983,7 +1013,16 @@ export class DNSManager {
         await tunnelManager.cleanupOrphanedIngressRules(
           tunnelManagedHostnames,
           gracePeriodMinutes,
-          (name) => findExclusionMatch(name, exclusionPatterns) !== undefined
+          (name) => {
+            // Excluded names, and names a rule keeps off the tunnel's provider, are left alone
+            if (findExclusionMatch(name, exclusionPatterns) !== undefined) return true;
+            const tunnelProviderId = tunnelManager.getProviderId();
+            if (!tunnelProviderId) return false;
+            return (
+              ruleForbidding(this.tunnelFqdn(name, tunnelProviderId), tunnelProviderId, providerRules) !== undefined ||
+              ruleForbidding(name, tunnelProviderId, providerRules) !== undefined
+            );
+          }
         );
       }
     }
@@ -1102,6 +1141,12 @@ export class DNSManager {
    * Current exclusions: patterns excluded everywhere (the list plus EXCLUDED_HOSTNAMES) and
    * per-provider rules (onlyTo / excludeFrom).
    */
+  /** The name a tunnel writes at its provider: short names get that provider's zone. */
+  private tunnelFqdn(hostname: string, tunnelProviderId: string | null): string {
+    const zone = tunnelProviderId ? this.providerInstances.get(tunnelProviderId)?.getZoneName() : undefined;
+    return zone ? this.ensureFqdn(hostname, zone) : hostname;
+  }
+
   private async getExclusionPolicy(): Promise<{ globalPatterns: string[]; providerRules: ProviderRule[] }> {
     const { invalid } = envExclusions();
     const invalidKey = invalid.join(',');

@@ -53,7 +53,7 @@ describe('onlyTo', () => {
     expect((await h!.tracked()).map((r) => r.name)).toEqual(['app.example.com']);
     const e = await explain('nas.home.example.com');
     expect(e.decision).toBe('no_allowed_provider');
-    expect(e.reason).toMatch(/Published nowhere/);
+    expect(e.reason).toMatch(/writes no record for it/);
     expect(e.warnings.join(' ')).toMatch(/fake-lan is the only provider allowed for this name and is disabled/);
   });
 

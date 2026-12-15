@@ -62,6 +62,7 @@ export type TargetOutcome = 'created' | 'updated' | 'unchanged' | 'failed' | 'pe
  *  none               no provider was chosen
  */
 export type RoutingVia =
+  | 'tunnel'
   | 'label_providers'
   | 'label_provider_id'
   | 'label_provider'
@@ -147,9 +148,12 @@ export function describeDecision(trace: Pick<HostnameTrace, 'decision' | 'patter
     case 'skipped':
       return 'Every provider target was skipped; see the decision on each target.';
     case 'no_allowed_provider':
+      if (trace.tunnel) {
+        return `Routed through the Cloudflare tunnel ${trace.tunnel.name}, but ${trace.pattern ?? 'a provider rule'} keeps it off the tunnel's provider. TrafegoDNS writes no record for it, and does not fall back to a direct record.`;
+      }
       return trace.onlyTo
-        ? `Matches ${trace.onlyTo.patterns.join(', ')}, which allows only providers that are not available for this name (disabled, not loaded, or zone does not match). Published nowhere.`
-        : 'Provider rules forbid every provider this name routes to. Published nowhere.';
+        ? `Matches ${trace.onlyTo.patterns.join(', ')}, which allows only providers that are not available for this name (disabled, not loaded, or zone does not match). TrafegoDNS writes no record for it.`
+        : 'Provider rules forbid every provider this name routes to. TrafegoDNS writes no record for it.';
     case 'error':
       return 'Processing this hostname failed during the last sync.';
   }

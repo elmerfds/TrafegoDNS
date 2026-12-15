@@ -90,7 +90,7 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
 | `tunnel_failed` | tunnel routing failed this sync; existing records are kept |
 | `hands_off` | every target record was released by a user or created through the API |
 | `skipped` | every target was skipped; see each target's decision |
-| `no_allowed_provider` | provider rules leave no provider (onlyTo target unavailable, or every routed provider excluded); published nowhere |
+| `no_allowed_provider` | provider rules leave no provider (onlyTo target unavailable, every routed provider excluded, or a tunnel-routed name kept off the tunnel's provider); TrafegoDNS writes no record. A record written before the rule is left as it is, and `reason` and `warnings` say so |
 | `error` | processing failed; `reason` holds the error |
 | `not_seen` | not in the last sync (may still have records under `otherRecords`) |
 
@@ -180,13 +180,23 @@ everywhere. Lists take provider ids or names (resolved to ids when saved; unknow
   routing and fallback. A listed provider is used only if it is enabled and its zone holds the
   name. **Fails closed:** if none is available, the name is published nowhere
   (`decision: "no_allowed_provider"`, with a warning naming the unavailable provider). When
-  several onlyTo entries match, only providers in all of them are allowed. Names matching an
-  onlyTo entry are never routed through a Cloudflare tunnel.
+  several onlyTo entries match, only providers in all of them are allowed.
 - **`excludeFrom`**: matching names are never published to these providers; routing is
   otherwise normal.
 
+**Tunnels.** A Cloudflare tunnel writes its CNAME at the tunnel's own provider, so both lists
+apply to it, matched against the name in that provider's zone (a short name like `nas` is
+checked as `nas.<zone>`). A tunnel-routed name the rules keep off the tunnel's provider is
+published nowhere (`no_allowed_provider`): it never falls back to a direct A/CNAME, which would
+point at the origin instead of the tunnel. With `onlyTo` naming the tunnel's provider, the
+tunnel is used as normal.
+
 A record that already exists at a provider a rule forbids is left alone: not updated, not
-deleted, not marked orphaned. The explain endpoint warns about it.
+deleted, not marked orphaned. That includes tunnel ingress rules and their CNAMEs. The explain
+endpoint warns about it, and its `reason` says the name still resolves there.
+
+Rule changes wait for a sync in progress to finish, so a rule never takes effect halfway
+through a sync.
 
 Example: keep `*.home.example.com` on local DNS only:
 

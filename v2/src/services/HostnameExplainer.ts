@@ -9,7 +9,7 @@ import type { DNSRecord as DbRecord } from '../database/schema/index.js';
 import { getSettingsService } from './SettingsService.js';
 import { findExclusionMatch, normalizeHostname } from '../utils/hostnameExclusion.js';
 import { loadExclusionPolicy } from './exclusions.js';
-import { providerPolicyFor, type ProviderRule } from './providerRules.js';
+import { providerPolicyFor, ruleForbidding, type ProviderRule } from './providerRules.js';
 import type {
   ExpectedRecord,
   HostnameDecision,
@@ -327,7 +327,7 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
     }
   }
   for (const r of otherRecords) {
-    if ((rulePolicy.onlyTo || rulePolicy.excludedFrom.size > 0) && forbidden(r.provider.id)) {
+    if (forbidden(r.provider.id) || [...names].some((n) => ruleForbidding(n, r.provider.id, ctx.providerRules) !== undefined)) {
       warnings.push(
         `A provider rule forbids ${r.provider.name ?? r.provider.id} for this name, but a record still exists there. TrafegoDNS will not remove it; delete it at the provider if it should go.`
       );
@@ -337,7 +337,7 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
     for (const id of rulePolicy.onlyTo.providerIds) {
       const p = providerView(ctx, id);
       if (!p.enabled || p.zone === null) {
-        warnings.push(`${p.name ?? id} is the only provider allowed for this name and is ${!p.enabled ? 'disabled' : 'not loaded'}, so the name is published nowhere.`);
+        warnings.push(`${p.name ?? id} is the only provider allowed for this name and is ${!p.enabled ? 'disabled' : 'not loaded'}, so TrafegoDNS writes no record for it.`);
       }
     }
   }
@@ -364,6 +364,16 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
   if (trace) {
     decision = trace.decision;
     reason = trace.reason;
+    if (decision === 'no_allowed_provider') {
+      // Records from before the rule are left alone, so the name may still resolve
+      const still = [
+        ...targets.filter((t) => t.record).map((t) => t.provider.name ?? t.provider.id),
+        ...otherRecords.map((r) => r.provider.name ?? r.provider.id),
+      ];
+      if (still.length > 0) {
+        reason += ` A record written before the rule still exists at ${[...new Set(still)].join(', ')} and is left as it is, so the name still resolves there.`;
+      }
+    }
   } else {
     decision = 'not_seen';
     reason = otherRecords.length > 0

@@ -10,7 +10,7 @@ import { getDatabase } from '../../database/connection.js';
 import { excludedHostnames, providers, INVALID_PROVIDER_LIST, type ExcludedHostname } from '../../database/schema/index.js';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { isValidExclusionPattern, normalizeHostname } from '../../utils/hostnameExclusion.js';
-import { envExclusions, loadExclusionRules, type ExclusionRule, unmigratedPatterns, clearUnmigratedPatterns } from '../../services/exclusions.js';
+import { envExclusions, loadExclusionRules, type ExclusionRule, unmigratedPatterns, clearUnmigratedPatterns, withExclusionLock } from '../../services/exclusions.js';
 
 const pattern = z
   .string()
@@ -139,7 +139,7 @@ export const createExcludedHostname = asyncHandler(async (req: Request, res: Res
     createdAt: now,
     updatedAt: now,
   };
-  await getDatabase().insert(excludedHostnames).values(row);
+  await withExclusionLock(() => getDatabase().insert(excludedHostnames).values(row));
   setAuditContext(req, { action: 'create', resourceType: 'excluded_hostname', resourceId: row.id, details: { pattern: row.pattern, onlyTo: row.onlyTo, excludeFrom: row.excludeFrom } });
   res.status(201).json({ success: true, data: toRule(row) });
 });
@@ -158,7 +158,7 @@ export const updateExcludedHostname = asyncHandler(async (req: Request, res: Res
   // One kind of rule per entry: setting one list clears the other
   if (changes.onlyTo) changes.excludeFrom = null;
   if (changes.excludeFrom) changes.onlyTo = null;
-  await getDatabase().update(excludedHostnames).set(changes).where(eq(excludedHostnames.id, id));
+  await withExclusionLock(() => getDatabase().update(excludedHostnames).set(changes).where(eq(excludedHostnames.id, id)));
   const after = { ...before, ...changes };
   setAuditContext(req, {
     action: 'update',
@@ -176,7 +176,7 @@ export const updateExcludedHostname = asyncHandler(async (req: Request, res: Res
 export const deleteExcludedHostname = asyncHandler(async (req: Request, res: Response) => {
   const id = String(req.params.id);
   const row = await findRow(id);
-  await getDatabase().delete(excludedHostnames).where(eq(excludedHostnames.id, id));
+  await withExclusionLock(() => getDatabase().delete(excludedHostnames).where(eq(excludedHostnames.id, id)));
   setAuditContext(req, { action: 'delete', resourceType: 'excluded_hostname', resourceId: id, details: { pattern: row.pattern, note: row.note, onlyTo: row.onlyTo, excludeFrom: row.excludeFrom } });
   res.json({ success: true, data: toRule(row) });
 });

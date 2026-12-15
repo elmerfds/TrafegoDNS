@@ -105,3 +105,16 @@ export async function clearUnmigratedPatterns(): Promise<string[]> {
   await getDatabase().delete(settings).where(eq(settings.key, UNMIGRATED_KEY));
   return patterns;
 }
+
+let policyChain: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serialise exclusion-list writes against a running sync. A sync holds this from the moment
+ * it reads the rules until its last write, so a rule added mid-sync can never let a record be
+ * created at a provider the rule now forbids (and then be left alone there for good).
+ */
+export function withExclusionLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = policyChain.then(fn, fn);
+  policyChain = run.catch(() => undefined);
+  return run;
+}
