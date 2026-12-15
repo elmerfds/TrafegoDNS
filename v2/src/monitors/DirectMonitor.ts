@@ -120,6 +120,7 @@ export class DirectMonitor {
         eventBus.publish(EventTypes.TRAEFIK_ROUTERS_UPDATED, {
           hostnames,
           containerLabels: labelsByHostname,
+          origins: Object.fromEntries(hostnames.map((h) => [h, [{ kind: 'container' as const }]])),
         });
       }
     } catch (error) {

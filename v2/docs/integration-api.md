@@ -1,0 +1,109 @@
+# Integration API
+
+Endpoints and payloads for tools that integrate with TrafegoDNS, such as an ingress manager that
+reads what TrafegoDNS published and writes policy (exclusions, overrides, preserved names).
+All paths are under `/api/v1`, authenticated with a session or an `X-API-Key` header, and return
+`{ "success": true, "data": ..., "meta"?: ... }`.
+
+Enum values listed here are stable: new values may be added, existing ones are never renamed.
+
+## Hostnames
+
+TrafegoDNS records a decision for every hostname it sees during each sync. These endpoints read
+that record (from the most recent sync) together with the records TrafegoDNS has on file.
+They never trigger a sync; call `POST /dns/records/sync` first if you need fresh data.
+
+### `GET /hostnames/:hostname/explain`
+
+Permission: `read`. `:hostname` is a DNS name (case and a trailing dot are ignored). A short name
+as Traefik reported it, or the FQDN at a provider, both work. Returns 400 for wildcards or
+invalid names. A name the last sync did not see returns 200 with `decision: "not_seen"`.
+
+```jsonc
+{
+  "hostname": "grafana.example.com",
+  "lastSyncAt": "2026-12-15T18:00:00.000Z",   // null before the first sync
+  "seen": true,                               // seen in the last sync
+  "decision": "published",                    // see Decisions
+  "reason": "Published to every provider listed under targets with decision \"publish\".",
+  "pattern": "*.home.example.com",            // only when decision is excluded
+  "routing": { "via": "zone_all" },           // see Routing
+  "origins": [{ "kind": "traefik", "router": "grafana@docker" }],  // kind: traefik | container
+  "labels": { "dns.proxied": "false" },       // container labels with the dns. prefix
+  "tunnel": { "name": "home", "service": "http://traefik:80" },     // only when tunnel-routed
+  "targets": [
+    {
+      "provider": { "id": "…", "name": "cloudflare", "type": "cloudflare", "zone": "example.com", "enabled": true },
+      "fqdn": "grafana.example.com",
+      "decision": "publish",                  // publish | excluded | self_reference | hands_off
+      "pattern": "…",                         // only when decision is excluded
+      "expected": { "type": "CNAME", "content": "example.com", "ttl": 1, "proxied": true },  // null if not computed
+      "outcome": "unchanged",                 // created | updated | unchanged | failed | pending | null
+      "error": "…",                           // only when outcome is failed
+      "state": "in_sync",                     // in_sync | drift | missing | not_applicable
+      "differences": ["content"],             // only when state is drift: type | content | ttl | proxied
+      "record": Record | null                 // the record on file at this provider
+    }
+  ],
+  "otherRecords": [ Record & { "provider": Provider } ],  // on file, but no target accounts for them
+  "policy": {
+    "excludedBy": "*.home.example.com",       // pattern, or null (evaluated now, seen or not)
+    "preservedBy": null,                      // preserved-hostname pattern, or null
+    "override": { "id": "…", "hostname": "grafana.example.com" }  // or null
+  },
+  "cleanup": { "enabled": true, "gracePeriodMinutes": 15 },
+  "warnings": ["Excluded, but a record still exists at cloudflare. …"]
+}
+```
+
+`Record`:
+
+```jsonc
+{
+  "id": "…", "type": "A", "content": "192.0.2.1", "ttl": 1, "proxied": false,
+  "managed": true,
+  "source": "traefik",            // traefik | direct | api | managed | discovered
+  "ownership": "created",         // created | adopted | released | null
+  "lastSyncedAt": "…",            // or null
+  "orphan": {                     // null unless the name disappeared
+    "orphanedAt": "…",
+    "actAt": "…",                 // orphanedAt + grace period; null when cleanup is off
+    "action": "delete"            // delete | release (adopted records are handed back, not deleted)
+  }
+}
+```
+
+#### Decisions
+
+| decision | meaning |
+|---|---|
+| `published` | at least one provider got (or kept) a record |
+| `excluded` | matched an excluded-hostname pattern; never created, updated or deleted |
+| `skip_label` | the container has `dns.skip=true` |
+| `not_managed` | `DNS_DEFAULT_MANAGE=false` and no `dns.manage=true` label |
+| `no_provider` | no enabled provider's zone matches, and no fallback applies |
+| `tunnel` | routed through a Cloudflare tunnel instead of a DNS record |
+| `tunnel_failed` | tunnel routing failed this sync; existing records are kept |
+| `hands_off` | every target record was released by a user or created through the API |
+| `skipped` | every target was skipped; see each target's decision |
+| `error` | processing failed; `reason` holds the error |
+| `not_seen` | not in the last sync (may still have records under `otherRecords`) |
+
+#### Routing
+
+`label_providers` (`dns.providers=`), `label_provider_id` (`dns.provider.id=`),
+`label_provider` (`dns.provider=`), `zone` (most specific zone only), `zone_all` (every
+matching zone, `DNS_MULTI_PROVIDER_SAME_ZONE=true`), `fallback` (default provider,
+`auto-with-fallback`), `default_only`, `none`.
+
+### `GET /hostnames`
+
+Permission: `read`. Every hostname from the last sync plus every name with a record on file
+that the sync did not account for, each in the explain shape above, sorted by hostname.
+
+Query: `decision` (comma-separated decisions), `search` (substring of the hostname),
+`warnings=true` (only names with warnings).
+
+```jsonc
+{ "success": true, "data": [Explanation, …], "meta": { "total": 42, "lastSyncAt": "…" } }
+```

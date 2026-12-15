@@ -18,6 +18,15 @@ import { parseExclusionPatterns, findExclusionMatch } from '../utils/hostnameExc
 import type { TunnelManager } from './TunnelManager.js';
 import { container, ServiceTokens } from '../core/ServiceContainer.js';
 import { decryptCredentials } from '../utils/credentialCrypto.js';
+import {
+  describeDecision,
+  summarizeTargets,
+  type HostnameOrigin,
+  type HostnameTrace,
+  type RoutingVia,
+  type SyncTrace,
+  type TargetTrace,
+} from './hostnameDecisions.js';
 
 /**
  * Resolved defaults for creating a DNS record
@@ -106,6 +115,8 @@ export class DNSManager {
   private announcedExclusions: Set<string> = new Set();
   /** Last invalid excluded_hostnames value warned about (so the warning is not repeated every poll) */
   private lastInvalidExclusionWarning: string = '';
+  /** Decision trace of the most recent completed sync (see hostnameDecisions.ts). */
+  private lastTrace: SyncTrace | null = null;
 
   constructor(config: ConfigManager) {
     this.config = config;
@@ -266,6 +277,11 @@ export class DNSManager {
   /**
    * Get all enabled providers
    */
+  /** Decision trace of the most recent completed sync, or null before the first sync. */
+  getLastSyncTrace(): SyncTrace | null {
+    return this.lastTrace;
+  }
+
   getAllProviders(): Map<string, DNSProvider> {
     return this.providerInstances;
   }
@@ -496,6 +512,17 @@ export class DNSManager {
     labels: Record<string, string>,
     labelPrefix: string
   ): Array<{ id: string; provider: DNSProvider }> {
+    return this.routeHostname(hostname, labels, labelPrefix).targets;
+  }
+
+  /**
+   * Same as getProvidersForHostname, plus how the providers were chosen (for the decision trace).
+   */
+  private routeHostname(
+    hostname: string,
+    labels: Record<string, string>,
+    labelPrefix: string
+  ): { targets: Array<{ id: string; provider: DNSProvider }>; via: RoutingVia } {
     const results: Array<{ id: string; provider: DNSProvider }> = [];
     const lowerHostname = hostname.toLowerCase();
 
@@ -510,7 +537,7 @@ export class DNSManager {
           results.push({ id, provider });
         }
         this.logger.debug({ hostname, mode: 'broadcast-all', count: results.length }, 'Broadcasting to all providers');
-        return results;
+        return { targets: results, via: 'label_providers' };
       } else {
         // Broadcast to specific providers (comma-separated names)
         const providerNames = broadcastValue.split(',').map((n) => n.trim().toLowerCase());
@@ -524,7 +551,7 @@ export class DNSManager {
         }
         if (results.length > 0) {
           this.logger.debug({ hostname, mode: 'broadcast-specific', providers: providerNames }, 'Broadcasting to specific providers');
-          return results;
+          return { targets: results, via: 'label_providers' };
         }
       }
     }
@@ -536,7 +563,7 @@ export class DNSManager {
       const provider = this.providerInstances.get(providerIdValue);
       if (provider) {
         this.logger.debug({ hostname, providerId: providerIdValue }, 'Using provider by ID label');
-        return [{ id: providerIdValue, provider }];
+        return { targets: [{ id: providerIdValue, provider }], via: 'label_provider_id' };
       } else {
         this.logger.warn({ hostname, providerId: providerIdValue }, 'Provider ID from label not found');
       }
@@ -549,7 +576,7 @@ export class DNSManager {
       const found = this.getProviderByName(providerName);
       if (found) {
         this.logger.debug({ hostname, providerName }, 'Using provider by name label');
-        return [found];
+        return { targets: [found], via: 'label_provider' };
       } else {
         this.logger.warn({ hostname, providerName }, 'Provider name from label not found');
       }
@@ -564,11 +591,11 @@ export class DNSManager {
         const defaultProvider = this.providerInstances.get(this.defaultProviderId);
         if (defaultProvider) {
           this.logger.debug({ hostname, providerId: this.defaultProviderId, mode: 'default-only' }, 'Using default provider (default-only mode)');
-          return [{ id: this.defaultProviderId, provider: defaultProvider }];
+          return { targets: [{ id: this.defaultProviderId, provider: defaultProvider }], via: 'default_only' };
         }
       }
       this.logger.warn({ hostname }, 'No default provider configured (default-only mode)');
-      return [];
+      return { targets: [], via: 'none' };
     }
 
     // Auto-detect by zone (for 'auto' and 'auto-with-fallback' modes)
@@ -582,7 +609,7 @@ export class DNSManager {
           { hostname, count: zoneMatches.length },
           'Auto-routed to multiple providers'
         );
-        return zoneMatches;
+        return { targets: zoneMatches, via: 'zone_all' };
       } else {
         // Return only the best match (most specific zone)
         const bestMatch = zoneMatches[0]!; // Safe: we checked length > 0
@@ -590,7 +617,7 @@ export class DNSManager {
           { hostname, provider: bestMatch.provider.getProviderName() },
           'Auto-routed to provider'
         );
-        return [bestMatch];
+        return { targets: [bestMatch], via: 'zone' };
       }
     }
 
@@ -604,7 +631,7 @@ export class DNSManager {
         // This prevents creating invalid cross-zone records
         if (defaultZone && (lowerHostname === defaultZone || lowerHostname.endsWith(`.${defaultZone}`))) {
           this.logger.debug({ hostname, provider: defaultProvider.getProviderName() }, 'Using fallback provider');
-          return [{ id: this.defaultProviderId, provider: defaultProvider }];
+          return { targets: [{ id: this.defaultProviderId, provider: defaultProvider }], via: 'fallback' };
         } else {
           this.logger.debug({ hostname }, 'Hostname does not match default provider zone');
         }
@@ -613,7 +640,7 @@ export class DNSManager {
 
     // No matching zone and no fallback - skip this hostname (only log at debug, this is normal)
     this.logger.debug({ hostname }, 'No matching provider zone');
-    return [];
+    return { targets: [], via: 'none' };
   }
 
   /**
@@ -622,8 +649,8 @@ export class DNSManager {
   private setupEventSubscriptions(): void {
     // Subscribe to Traefik router updates
     eventBus.subscribe(EventTypes.TRAEFIK_ROUTERS_UPDATED, async (data) => {
-      const { hostnames, containerLabels } = data;
-      await this.processHostnames(hostnames, containerLabels);
+      const { hostnames, containerLabels, origins } = data;
+      await this.processHostnames(hostnames, containerLabels, origins);
     });
   }
 
@@ -633,9 +660,13 @@ export class DNSManager {
    */
   async processHostnames(
     hostnames: string[],
-    containerLabels: Record<string, Record<string, string>>
+    containerLabels: Record<string, Record<string, string>>,
+    origins: Record<string, HostnameOrigin[]> = {}
   ): Promise<{ stats: DNSManagerStats; processedHostnames: ProcessedHostname[] }> {
     this.syncCount++;
+    const traces = new Map<string, HostnameTrace>();
+    // Published targets by provider:fqdn:type, so batch outcomes can be written back
+    const publishedTargets = new Map<string, TargetTrace>();
 
     // Detect if hostnames changed since last sync
     const currentHostnamesSet = new Set(hostnames);
@@ -700,6 +731,16 @@ export class DNSManager {
     const excludedThisSync = new Map<string, string>();
 
     for (const hostname of hostnames) {
+      const trace: HostnameTrace = {
+        hostname: hostname.toLowerCase(),
+        decision: 'skipped',
+        reason: '',
+        routing: { via: 'none' },
+        targets: [],
+        origins: origins[hostname] ?? [],
+        labels: pickPrefixed(containerLabels[hostname] ?? {}, labelPrefix),
+      };
+      traces.set(trace.hostname, trace);
       try {
         this.stats.total++;
 
@@ -707,6 +748,8 @@ export class DNSManager {
         const rawExclusion = this.matchExclusion(hostname, exclusionPatterns);
         if (rawExclusion) {
           excludedThisSync.set(hostname, rawExclusion);
+          trace.decision = 'excluded';
+          trace.pattern = rawExclusion;
           this.stats.skipped++;
           continue;
         }
@@ -716,6 +759,7 @@ export class DNSManager {
 
         // Check if we should manage this hostname
         if (!this.shouldManageHostname(hostname, labels, labelPrefix)) {
+          trace.decision = labels[`${labelPrefix}skip`]?.toLowerCase() === 'true' ? 'skip_label' : 'not_managed';
           this.stats.skipped++;
           continue;
         }
@@ -724,6 +768,7 @@ export class DNSManager {
         if (tunnelManager) {
           const tunnelConfig = this.resolveTunnelConfig(hostname, labels, labelPrefix);
           if (tunnelConfig) {
+            trace.tunnel = { name: tunnelConfig.tunnelName, service: tunnelConfig.service };
             try {
               await tunnelManager.ensureIngressRule(
                 tunnelConfig.tunnelName,
@@ -736,10 +781,12 @@ export class DNSManager {
                 }
               );
               tunnelManagedHostnames.add(hostname.toLowerCase());
+              trace.decision = 'tunnel';
               this.logger.debug({ hostname, tunnel: tunnelConfig.tunnelName }, 'Hostname routed through tunnel');
             } catch (error) {
               this.logger.error({ error, hostname, tunnel: tunnelConfig.tunnelName }, 'Failed to ensure tunnel ingress rule');
               this.stats.errors++;
+              trace.decision = 'tunnel_failed';
               tunnelFailedHostnames.add(hostname.toLowerCase());
               for (const p of this.providerInstances.values()) {
                 tunnelFailedHostnames.add(this.ensureFqdn(hostname, p.getZoneName()).toLowerCase());
@@ -750,9 +797,12 @@ export class DNSManager {
         }
 
         // Determine which providers should handle this hostname
-        const targetProviders = this.getProvidersForHostname(hostname, labels, labelPrefix);
+        const routed = this.routeHostname(hostname, labels, labelPrefix);
+        const targetProviders = routed.targets;
+        trace.routing = { via: routed.via };
 
         if (targetProviders.length === 0) {
+          trace.decision = 'no_provider';
           this.stats.skipped++;
           continue;
         }
@@ -768,6 +818,7 @@ export class DNSManager {
           const fqdnExclusion = this.matchExclusion(fqdn, exclusionPatterns);
           if (fqdnExclusion) {
             excludedThisSync.set(fqdn, fqdnExclusion);
+            trace.targets.push({ providerId, fqdn: fqdn.toLowerCase(), decision: 'excluded', pattern: fqdnExclusion });
             this.stats.skipped++;
             continue;
           }
@@ -778,15 +829,28 @@ export class DNSManager {
 
           // Skip records marked for skipping (e.g., self-referencing CNAMEs)
           if (recordConfig.content === '__SKIP__') {
+            trace.targets.push({ providerId, fqdn: fqdn.toLowerCase(), decision: 'self_reference' });
             this.stats.skipped++;
             continue;
           }
 
+          const expected = {
+            type: recordConfig.type,
+            content: recordConfig.content,
+            ...(recordConfig.ttl !== undefined ? { ttl: recordConfig.ttl } : {}),
+            ...(recordConfig.proxied !== undefined ? { proxied: recordConfig.proxied } : {}),
+          };
+
           if (handsOff.has(`${providerId}:${fqdn.toLowerCase()}:${recordConfig.type}`)) {
             this.logger.debug({ fqdn, type: recordConfig.type, providerId }, 'Skipping record released by user or created via API');
+            trace.targets.push({ providerId, fqdn: fqdn.toLowerCase(), decision: 'hands_off', expected });
             this.stats.skipped++;
             continue;
           }
+
+          const target: TargetTrace = { providerId, fqdn: fqdn.toLowerCase(), decision: 'publish', expected, outcome: 'pending' };
+          trace.targets.push(target);
+          publishedTargets.set(`${providerId}:${fqdn.toLowerCase()}:${recordConfig.type}`, target);
 
           // Add to provider group
           if (!providerGroups.has(providerId)) {
@@ -805,8 +869,11 @@ export class DNSManager {
             providerId,
           });
         }
+        trace.decision = summarizeTargets(trace.targets);
       } catch (error) {
         this.stats.errors++;
+        trace.decision = 'error';
+        trace.reason = error instanceof Error ? error.message : String(error);
         this.logger.error({ error, hostname }, 'Error processing hostname');
       }
     }
@@ -823,6 +890,7 @@ export class DNSManager {
       try {
         const result = await group.provider.batchEnsureRecords(group.records);
         this.updateStatsFromBatchResult(result);
+        recordBatchOutcomes(publishedTargets, providerId, result);
 
         // Track records in database
         await this.trackRecords(result, providerId);
@@ -837,8 +905,20 @@ export class DNSManager {
           this.logger.debug({ stack: errorStack }, 'Error stack trace');
         }
         this.stats.errors += group.records.length;
+        for (const record of group.records) {
+          const target = publishedTargets.get(`${providerId}:${record.name.toLowerCase()}:${record.type}`);
+          if (target) {
+            target.outcome = 'failed';
+            target.error = errorMessage;
+          }
+        }
       }
     }
+
+    for (const trace of traces.values()) {
+      if (!trace.reason) trace.reason = describeDecision(trace);
+    }
+    this.lastTrace = { syncedAt: new Date(), hostnames: traces };
 
     this.lastRecordLabels = recordLabels;
 
@@ -1784,4 +1864,27 @@ export class DNSManager {
     this.providerInstances.clear();
     this.initialized = false;
   }
+}
+
+/** Labels that start with the configured prefix (dns.*), for the decision trace. */
+function pickPrefixed(labels: Record<string, string>, prefix: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(labels)) {
+    if (key.startsWith(prefix)) out[key] = value;
+  }
+  return out;
+}
+
+/** Write each record's batch result back onto its published target. */
+function recordBatchOutcomes(targets: Map<string, TargetTrace>, providerId: string, result: BatchResult): void {
+  const mark = (name: string, type: string, outcome: TargetTrace['outcome'], error?: string): void => {
+    const target = targets.get(`${providerId}:${name.toLowerCase()}:${type}`);
+    if (!target) return;
+    target.outcome = outcome;
+    if (error) target.error = error;
+  };
+  for (const r of result.created) mark(r.name, r.type, 'created');
+  for (const r of result.updated) mark(r.name, r.type, 'updated');
+  for (const r of result.unchanged) mark(r.name, r.type, 'unchanged');
+  for (const e of result.errors) mark(e.record.name, e.record.type, 'failed', e.error);
 }

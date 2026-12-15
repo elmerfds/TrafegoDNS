@@ -138,6 +138,8 @@ import {
   createOverrideFromRecord,
 } from '../controllers/overridesController.js';
 
+import { listHostnames, explainHostnameHandler } from '../controllers/hostnamesController.js';
+
 import {
   listPreferences,
   getPreference,
@@ -215,6 +217,13 @@ dnsRouter.post('/records/bulk-delete', requirePermission('write'), bulkDeleteRec
 dnsRouter.patch('/records/:id/managed', requirePermission('write'), toggleManaged);
 dnsRouter.patch('/records/:id/extend-grace', requirePermission('write'), extendGracePeriod);
 router.use('/dns', dnsRouter);
+
+// Hostnames: what TrafegoDNS decided for each name in the last sync, and why (read-only)
+const hostnamesRouter = Router();
+hostnamesRouter.use(authenticate);
+hostnamesRouter.get('/', requirePermission('read'), listHostnames);
+hostnamesRouter.get('/:hostname/explain', requirePermission('read'), explainHostnameHandler);
+router.use('/hostnames', hostnamesRouter);
 
 // Providers routes
 const providersRouter = Router();
