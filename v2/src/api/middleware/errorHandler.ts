@@ -54,7 +54,7 @@ export class ApiError extends Error {
  * Format Zod validation errors
  */
 function formatZodError(error: ZodError): { field: string; message: string }[] {
-  return error.errors.map((err) => ({
+  return error.issues.map((err) => ({
     field: err.path.join('.'),
     message: err.message,
   }));

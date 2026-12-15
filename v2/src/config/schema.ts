@@ -129,8 +129,8 @@ export const providerConfigSchema = z.object({
   name: z.string().min(1).max(100),
   type: providerTypeSchema,
   isDefault: z.boolean().default(false),
-  credentials: z.record(z.string()),
-  settings: z.record(z.unknown()).default({}),
+  credentials: z.record(z.string(), z.string()),
+  settings: z.record(z.string(), z.unknown()).default({}),
 });
 
 // Webhook config schema

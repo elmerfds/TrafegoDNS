@@ -212,16 +212,16 @@ export const providerTypeSchema = z.enum([
 export const createProviderSchema = z.object({
   name: z.string().min(1).max(100),
   type: providerTypeSchema,
-  credentials: z.record(z.string()),
-  settings: z.record(z.unknown()).optional(),
+  credentials: z.record(z.string(), z.string()),
+  settings: z.record(z.string(), z.unknown()).optional(),
   isDefault: z.boolean().default(false),
   enabled: z.boolean().default(true),
 });
 
 export const updateProviderSchema = z.object({
   name: z.string().min(1).max(100).optional(),
-  credentials: z.record(z.string()).optional(),
-  settings: z.record(z.unknown()).optional(),
+  credentials: z.record(z.string(), z.string()).optional(),
+  settings: z.record(z.string(), z.unknown()).optional(),
   isDefault: z.boolean().optional(),
   enabled: z.boolean().optional(),
 }).refine(
@@ -359,7 +359,7 @@ export const updateSettingSchema = z.object({
   description: z.string().optional(),
 });
 
-export const bulkSettingsSchema = z.record(z.string());
+export const bulkSettingsSchema = z.record(z.string(), z.string());
 
 // Type exports
 export type CreateDnsRecordInput = z.infer<typeof createDnsRecordSchema>;
