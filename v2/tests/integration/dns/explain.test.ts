@@ -56,7 +56,7 @@ describe('hostname explain', () => {
 
   it('a short name excluded at its FQDN names the pattern', async () => {
     h = await createDnsHarness({ env: { DNS_ROUTING_MODE: 'default-only' } });
-    await h.setSetting('excluded_hostnames', 'app.example.com');
+    await h.setExclusions('app.example.com');
     await h.sync(['app']);
     const e = await explain('app');
     expect(e.decision).toBe('excluded');
