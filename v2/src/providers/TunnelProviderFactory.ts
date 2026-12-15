@@ -5,6 +5,7 @@
 import { BaseTunnelProvider } from './base/BaseTunnelProvider.js';
 import { CloudflareTunnelProvider } from './cloudflare/CloudflareTunnelProvider.js';
 import { createChildLogger } from '../core/Logger.js';
+import { decryptCredentials } from '../utils/credentialCrypto.js';
 
 const logger = createChildLogger({ service: 'TunnelProviderFactory' });
 
@@ -21,9 +22,9 @@ interface ProviderRecord {
 export function createTunnelProvider(providerRecord: ProviderRecord): BaseTunnelProvider | null {
   let credentials: Record<string, string | undefined>;
   try {
-    credentials = JSON.parse(providerRecord.credentials);
-  } catch {
-    logger.warn({ providerId: providerRecord.id }, 'Failed to parse provider credentials');
+    credentials = decryptCredentials(providerRecord.credentials);
+  } catch (error) {
+    logger.warn({ providerId: providerRecord.id, error: error instanceof Error ? error.message : String(error) }, 'Failed to read provider credentials');
     return null;
   }
 

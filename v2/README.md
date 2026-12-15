@@ -191,6 +191,7 @@ npm start
 | `API_HOST` | API server host | `0.0.0.0` |
 | `JWT_SECRET` | JWT signing secret (min 32 chars) | Auto-generated |
 | `JWT_EXPIRES_IN` | JWT token expiry | `24h` |
+| `ENCRYPTION_KEY` | Key for provider credentials at rest (min 32 chars; Docker secret `encryption_key` also works) | Key file in `DATA_DIR` |
 | `POLL_INTERVAL` | Monitor poll interval (ms) | `60000` |
 | `CLEANUP_ORPHANED` | Enable orphan cleanup | `false` |
 | `CLEANUP_GRACE_PERIOD` | Grace period (minutes) | `15` |
@@ -349,6 +350,19 @@ labels:
 ```
 
 ## Security Features
+
+### Provider Credentials at Rest
+
+Provider credentials (API tokens, TSIG secrets, passwords) are encrypted in the database with
+AES-256-GCM. The key comes from `ENCRYPTION_KEY` when set; otherwise TrafegoDNS creates a random
+key once in `DATA_DIR/.encryption-key` (mode 0600) and reuses it.
+
+- **Back up the key with the database.** Without it, saved provider credentials cannot be read and
+  must be re-entered.
+- Existing plaintext credentials are encrypted automatically on first start.
+- Setting `ENCRYPTION_KEY` later is safe: the key file is still used to read existing rows, which are
+  re-encrypted with the new key on the next start.
+- Downgrading to a build without this feature cannot read encrypted credentials.
 
 ### Authentication
 

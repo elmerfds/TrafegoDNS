@@ -11,6 +11,7 @@ import { dnsRecords, providers, settings, preservedHostnames, managedHostnames }
 import { detectProvidersFromEnv, type DetectedProviderConfig } from '../providers/ProviderFactory.js';
 import type { ProviderType } from '../types/index.js';
 import type { Logger } from 'pino';
+import { encryptCredentials } from '../utils/credentialCrypto.js';
 
 interface V1DNSRecord {
   // V1 uses 'name' for the DNS record name (e.g., "app.example.com")
@@ -141,7 +142,7 @@ export class V1Migrator {
           name: config.name,
           type: config.type,
           isDefault: isFirst, // First provider is default
-          credentials: JSON.stringify(config.credentials),
+          credentials: encryptCredentials(config.credentials),
           settings: JSON.stringify({}),
           enabled: true,
           createdAt: now,

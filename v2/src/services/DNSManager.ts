@@ -16,6 +16,7 @@ import type { Logger } from 'pino';
 import { getSettingsService } from './SettingsService.js';
 import type { TunnelManager } from './TunnelManager.js';
 import { container, ServiceTokens } from '../core/ServiceContainer.js';
+import { decryptCredentials } from '../utils/credentialCrypto.js';
 
 /**
  * Resolved defaults for creating a DNS record
@@ -212,7 +213,7 @@ export class DNSManager {
     for (const record of providerRecords) {
       try {
         // Decrypt credentials
-        const credentials = JSON.parse(record.credentials) as Record<string, string>;
+        const credentials = decryptCredentials(record.credentials);
 
         // Parse settings JSON (includes defaults configuration)
         const settings = record.settings ? JSON.parse(record.settings) : {};

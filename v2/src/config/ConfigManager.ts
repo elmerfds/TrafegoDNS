@@ -2,7 +2,7 @@
  * Configuration Manager
  * Centralized configuration loading and validation
  */
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { randomBytes, createHash } from 'crypto';
 import { logger, setLogLevel, type LogLevel } from '../core/Logger.js';
@@ -151,8 +151,12 @@ export class ConfigManager {
   private _ipCache: IPCache;
   private _ipRefreshInterval: number;
   private _ipUpdateInProgress: boolean = false;
+  private _encryptionKeyFromEnv: string | undefined;
+  private _encryptionKeys: { primary: string; fallbacks: string[] } | null = null;
 
   constructor() {
+    this._encryptionKeyFromEnv = getSecret('ENCRYPTION_KEY');
+
     // Load and validate app config
     this._app = appConfigSchema.parse({
       operationMode: getEnv('OPERATION_MODE', 'traefik'),
@@ -382,6 +386,35 @@ export class ConfigManager {
       flags: getEnvInt('DNS_DEFAULT_CAA_FLAGS', 0),
       tag: getEnv('DNS_DEFAULT_CAA_TAG', 'issue'),
     });
+  }
+
+  /**
+   * Keys for encrypting provider credentials at rest. ENCRYPTION_KEY (env or Docker
+   * secret) wins; otherwise a random key is created once in DATA_DIR/.encryption-key
+   * (mode 0600) and reused, so credentials survive restarts. If ENCRYPTION_KEY is set
+   * later, the key file stays a decryption fallback and rows are re-encrypted.
+   */
+  get encryptionKeys(): { primary: string; fallbacks: string[] } {
+    if (this._encryptionKeys) return this._encryptionKeys;
+    const keyFile = join(this._app.dataDir, '.encryption-key');
+    const fileKey = existsSync(keyFile) ? readFileSync(keyFile, 'utf-8').trim() : undefined;
+
+    if (this._encryptionKeyFromEnv) {
+      const fallbacks = fileKey && fileKey !== this._encryptionKeyFromEnv ? [fileKey] : [];
+      this._encryptionKeys = { primary: this._encryptionKeyFromEnv, fallbacks };
+    } else if (fileKey) {
+      this._encryptionKeys = { primary: fileKey, fallbacks: [] };
+    } else {
+      const generated = randomBytes(32).toString('base64url');
+      mkdirSync(this._app.dataDir, { recursive: true });
+      writeFileSync(keyFile, generated + '\n', { mode: 0o600, flag: 'wx' });
+      logger.warn(
+        { keyFile },
+        'Generated a credential encryption key. Back it up with the database, or set ENCRYPTION_KEY (min 32 chars) instead'
+      );
+      this._encryptionKeys = { primary: generated, fallbacks: [] };
+    }
+    return this._encryptionKeys;
   }
 
   // Getters for configuration sections
