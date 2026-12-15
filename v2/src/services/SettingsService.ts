@@ -173,6 +173,17 @@ export const SETTINGS_SCHEMA: SettingDefinition[] = [
     restartRequired: false,
     envVar: 'CLEANUP_GRACE_PERIOD',
   },
+  {
+    key: 'remove_forbidden_records',
+    label: 'Remove Records a Rule Forbids',
+    description:
+      'When a provider rule forbids a provider for a name, remove the record TrafegoDNS created there after the grace period. Off: the record stays live.',
+    type: 'boolean',
+    default: false,
+    category: 'cleanup',
+    restartRequired: false,
+    envVar: 'REMOVE_FORBIDDEN_RECORDS',
+  },
 
   // Traefik settings
   {

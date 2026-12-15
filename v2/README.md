@@ -196,6 +196,7 @@ npm start
 | `POLL_INTERVAL` | Monitor poll interval (ms) | `60000` |
 | `CLEANUP_ORPHANED` | Enable orphan cleanup | `false` |
 | `CLEANUP_GRACE_PERIOD` | Grace period (minutes) | `15` |
+| `REMOVE_FORBIDDEN_RECORDS` | Remove records TrafegoDNS created at a provider a rule now forbids, after the grace period. Off: they stay live | `false` |
 
 ### Docker
 

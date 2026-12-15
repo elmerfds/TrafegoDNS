@@ -16,6 +16,7 @@ import type { Logger } from 'pino';
 import { getSettingsService } from './SettingsService.js';
 import { findExclusionMatch } from '../utils/hostnameExclusion.js';
 import { envExclusions, loadExclusionPolicy, withExclusionLock } from './exclusions.js';
+import { REMOVE_FORBIDDEN_SETTING, removableWhenForbidden } from './forbiddenRemoval.js';
 import { providerPolicyFor, ruleForbidding, type ProviderRule } from './providerRules.js';
 import type { TunnelManager } from './TunnelManager.js';
 import { container, ServiceTokens } from '../core/ServiceContainer.js';
@@ -1044,6 +1045,9 @@ export class DNSManager {
     // Log stats
     this.logStats();
 
+    // Records a provider rule now forbids: removed after the grace period when the option is on
+    await this.handleForbiddenRecords(exclusionPatterns, providerRules);
+
     // Cleanup orphaned records if enabled (check all providers)
     // Read from SettingsService (database-persisted) rather than ConfigManager (env-only)
     const cleanupEnabled = getSettingsService().get<boolean>('cleanup_orphaned');
@@ -1951,6 +1955,103 @@ export class DNSManager {
       if (totalDeleted > 0) parts.push(`${totalDeleted} deleted`);
       if (totalReactivated > 0) parts.push(`${totalReactivated} reactivated`);
       this.logger.info({}, `Cleanup: ${parts.join(', ')}`);
+    }
+  }
+
+  /**
+   * Records at a provider a rule now forbids. Default: left live (explain warns). With
+   * remove_forbidden_records on, a record TrafegoDNS created from a monitor is marked when first
+   * seen as forbidden and removed once the cleanup grace period has passed, if a rule still
+   * forbids it. A rule removed or changed in that window clears the mark, so nothing is deleted.
+   * Runs inside the sync, so under the exclusion lock.
+   */
+  private async handleForbiddenRecords(exclusionPatterns: string[], providerRules: ProviderRule[]): Promise<void> {
+    const db = getDatabase();
+    const settings = getSettingsService();
+    const enabled = settings.get<boolean>(REMOVE_FORBIDDEN_SETTING) === true;
+    const rows = await db.select().from(dnsRecords).where(eq(dnsRecords.managed, true));
+    const pending = rows.filter((r) => r.forbiddenAt);
+    if (!enabled) {
+      // Option turned off: forget pending removals
+      for (const r of pending) {
+        await db.update(dnsRecords).set({ forbiddenAt: null, forbiddenBy: null }).where(eq(dnsRecords.id, r.id));
+      }
+    }
+
+    const gracePeriodMinutes = settings.get<number>('cleanup_grace_period') ?? 15;
+    const graceMs = gracePeriodMinutes * 60_000;
+    const now = new Date();
+    const preservedPatterns = (await db.select().from(preservedHostnames)).map((p) => p.hostname.toLowerCase());
+
+    for (const record of enabled ? rows : []) {
+      const name = record.name.toLowerCase();
+      const pattern =
+        findExclusionMatch(name, exclusionPatterns) === undefined && !this.isHostnamePreserved(name, preservedPatterns)
+          ? ruleForbidding(name, record.providerId, providerRules)
+          : undefined;
+      const eligible = pattern !== undefined && removableWhenForbidden(record);
+
+      if (!eligible) {
+        if (record.forbiddenAt) {
+          await db.update(dnsRecords).set({ forbiddenAt: null, forbiddenBy: null }).where(eq(dnsRecords.id, record.id));
+          this.logger.info({ name: record.name, providerId: record.providerId }, 'Pending removal cancelled: no rule forbids this record now');
+        }
+        continue;
+      }
+
+      const event = {
+        record: { id: record.id, type: record.type, name: record.name, content: record.content },
+        providerId: record.providerId,
+        reason: 'forbidden_by_rule' as const,
+        pattern,
+        source: { kind: record.source },
+      };
+
+      if (!record.forbiddenAt || record.forbiddenBy !== pattern) {
+        // First seen as forbidden, or a different rule now forbids it: (re)start the grace period
+        const removeAt = new Date(now.getTime() + graceMs);
+        await db.update(dnsRecords).set({ forbiddenAt: now, forbiddenBy: pattern }).where(eq(dnsRecords.id, record.id));
+        this.logger.info({ name: record.name, providerId: record.providerId, pattern, removeAt }, 'Record forbidden by a provider rule: removal pending');
+        eventBus.publish(EventTypes.DNS_RECORD_ORPHANED, { ...event, gracePeriodMinutes, removeAt: removeAt.toISOString() });
+        continue;
+      }
+
+      if (now.getTime() - new Date(record.forbiddenAt).getTime() < graceMs) continue;
+
+      const provider = this.providerInstances.get(record.providerId);
+      if (!provider) continue; // provider not loaded: try again on a later sync
+      try {
+        if (record.externalId) {
+          const result = await deleteSafely(provider, record.externalId);
+          if (result === 'absent') {
+            this.logger.warn({ name: record.name, type: record.type }, 'Forbidden record was already absent at provider; removing tracking row');
+          }
+        }
+        await db.delete(dnsRecords).where(eq(dnsRecords.id, record.id));
+        this.logger.info({ name: record.name, providerId: record.providerId, pattern }, 'Removed record a provider rule forbids');
+        eventBus.publish(EventTypes.DNS_RECORD_DELETED, event);
+      } catch (error) {
+        this.logger.error({ error, name: record.name }, 'Failed to remove record a provider rule forbids');
+      }
+    }
+
+    // Tunnel routes: their CNAME lives at the tunnel's provider, tracked with the ingress rule
+    const tunnelManager = this.getTunnelManager();
+    const tunnelProviderId = tunnelManager?.getProviderId() ?? null;
+    if (tunnelManager && tunnelProviderId) {
+      await tunnelManager.handleForbiddenRoutes({
+        enabled,
+        gracePeriodMinutes,
+        forbiddenBy: (hostname) => {
+          const name = hostname.toLowerCase();
+          if (findExclusionMatch(name, exclusionPatterns) !== undefined) return undefined;
+          if (this.isHostnamePreserved(name, preservedPatterns)) return undefined;
+          return (
+            ruleForbidding(this.tunnelFqdn(name, tunnelProviderId), tunnelProviderId, providerRules) ??
+            ruleForbidding(name, tunnelProviderId, providerRules)
+          );
+        },
+      });
     }
   }
 

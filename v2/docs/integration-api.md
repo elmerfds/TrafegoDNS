@@ -55,7 +55,11 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
     "preservedBy": null,                      // preserved-hostname pattern, or null
     "override": { "id": "…", "hostname": "grafana.example.com" }  // or null
   },
-  "cleanup": { "enabled": true, "gracePeriodMinutes": 15 },
+  "cleanup": { "enabled": true, "gracePeriodMinutes": 15, "removeForbidden": false },
+  "removedByRule": [                          // removed because a rule forbade the provider (latest per provider and type)
+    { "provider": Provider, "fqdn": "nas.example.com", "type": "A", "pattern": "nas.example.com",
+      "removedAt": "…", "message": "Removed from cloudflare at … because of rule nas.example.com." }
+  ],
   "warnings": ["Excluded, but a record still exists at cloudflare. …"]
 }
 ```
@@ -73,6 +77,11 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
     "orphanedAt": "…",
     "actAt": "…",                 // orphanedAt + grace period; null when cleanup is off
     "action": "delete"            // delete | release (adopted records are handed back, not deleted)
+  },
+  "removal": {                    // null unless removal is pending because a rule forbids this provider
+    "pattern": "nas.example.com", // the rule
+    "since": "…",                 // first seen forbidden
+    "removeAt": "…"               // since + grace period
   }
 }
 ```
@@ -90,7 +99,7 @@ invalid names. A name the last sync did not see returns 200 with `decision: "not
 | `tunnel_failed` | tunnel routing failed this sync; existing records are kept |
 | `hands_off` | every target record was released by a user or created through the API |
 | `skipped` | every target was skipped; see each target's decision |
-| `no_allowed_provider` | provider rules leave no provider (onlyTo target unavailable, every routed provider excluded, or a tunnel-routed name kept off the tunnel's provider); TrafegoDNS writes no record. A record written before the rule is left as it is, and `reason` and `warnings` say so |
+| `no_allowed_provider` | provider rules leave no provider (onlyTo target unavailable, every routed provider excluded, or a tunnel-routed name kept off the tunnel's provider); TrafegoDNS writes no record. A record written before the rule is left as it is (or removed after the grace period with `remove_forbidden_records` on), and `reason` and `warnings` say so |
 | `error` | processing failed; `reason` holds the error |
 | `not_seen` | not in the last sync (may still have records under `otherRecords`) |
 
@@ -191,9 +200,30 @@ published nowhere (`no_allowed_provider`): it never falls back to a direct A/CNA
 point at the origin instead of the tunnel. With `onlyTo` naming the tunnel's provider, the
 tunnel is used as normal.
 
-A record that already exists at a provider a rule forbids is left alone: not updated, not
-deleted, not marked orphaned. That includes tunnel ingress rules and their CNAMEs. The explain
-endpoint warns about it, and its `reason` says the name still resolves there.
+A record that already exists at a provider a rule forbids is left alone by default: not
+updated, not deleted, not marked orphaned. That includes tunnel ingress rules and their CNAMEs.
+The explain endpoint warns about it, and its `reason` says the name still resolves there.
+
+**Removing forbidden records (optional).** With the `remove_forbidden_records` setting on
+(environment `REMOVE_FORBIDDEN_RECORDS=true`, default off), TrafegoDNS removes such a record
+after the cleanup grace period (`cleanup_grace_period`, default 15 minutes), counted from the
+sync that first saw it forbidden:
+
+- Only records TrafegoDNS created from a monitor (source `traefik` or `direct`, ownership
+  `created` or unset), and tunnel routes it created from labels (the ingress rule and its CNAME).
+  Never adopted, released or hand-made records (API, UI, managed hostnames), manual tunnel
+  routes, preserved hostnames or globally excluded names.
+- The first sync that sees it forbidden marks it and sends `dns.record.orphaned` with
+  `reason: "forbidden_by_rule"`, `pattern` and `removeAt`. A sync after `removeAt` removes it and
+  sends `dns.record.deleted` with the same reason and pattern; the removal is in the audit log.
+- If the rule is removed in the meantime, or no longer forbids that provider, or the setting is
+  turned off, the mark is cleared and nothing is deleted. If a different rule takes over, the
+  grace period starts again (and a new `dns.record.orphaned` is sent).
+- Explain shows a pending removal as `record.removal` (`pattern`, `since`, `removeAt`) with a
+  warning saying when it goes, and a done one under `removedByRule` with a plain `message`.
+  `cleanup.removeForbidden` says whether the setting is on.
+
+The setting is global; rules have no per-rule switch.
 
 Manual tunnel routes (`POST /tunnels/:id/ingress`, `PUT /tunnels/:id/ingress/:hostname`,
 `PUT /tunnels/:id/config`) follow the same rules: a route the rules keep off the tunnel's
@@ -271,8 +301,12 @@ debounce on your side or rely on `system.sync.completed`.
   "record": { "id": "…", "type": "CNAME", "name": "grafana.example.com", "content": "example.com" },  // id absent on updated
   "providerId": "…",
   "reason": "created",            // created | drift | config_changed (updated) | hostname_gone (orphaned) | orphan_cleanup (deleted)
+                                   // | forbidden_by_rule (orphaned: removal pending; deleted: removed)
+  "pattern": "nas.example.com",    // forbidden_by_rule only: the rule
+  "removeAt": "…",                 // forbidden_by_rule on orphaned only
   "source": { "kind": "traefik", "router": "grafana@docker" },  // kind: traefik | container, or the
                                    // record's stored source (traefik, direct, api…) for orphaned/deleted
+                                   // (tunnel for a tunnel route removed by forbidden_by_rule)
   "gracePeriodMinutes": 15         // orphaned only
 }
 ```

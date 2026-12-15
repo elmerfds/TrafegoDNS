@@ -5,6 +5,7 @@
  */
 import { v4 as uuidv4 } from 'uuid';
 import { createChildLogger } from '../core/Logger.js';
+import { eventBus, EventTypes } from '../core/EventBus.js';
 import { getDatabase } from '../database/connection.js';
 import { tunnels, tunnelIngressRules, providers } from '../database/schema/index.js';
 import { eq, and } from 'drizzle-orm';
@@ -758,6 +759,72 @@ export class TunnelManager {
         }
 
         await db.delete(tunnelIngressRules).where(eq(tunnelIngressRules.id, rule.id));
+      }
+    }
+  }
+
+  /**
+   * Tunnel routes TrafegoDNS created from labels whose CNAME a provider rule now forbids at the
+   * tunnel's provider. With the option off, pending marks are cleared and nothing is removed.
+   * With it on, a route is marked when first forbidden and its ingress rule and CNAME are removed
+   * once the grace period has passed, if a rule still forbids it. Routes added by hand (api) are
+   * never touched. forbiddenBy returns the rule pattern, or undefined when the name is allowed,
+   * excluded or preserved.
+   */
+  async handleForbiddenRoutes(opts: {
+    enabled: boolean;
+    gracePeriodMinutes: number;
+    forbiddenBy: (hostname: string) => string | undefined;
+  }): Promise<void> {
+    if (!this.tunnelProvider) return;
+    const db = getDatabase();
+    const now = new Date();
+    const graceMs = opts.gracePeriodMinutes * 60_000;
+    const autoRules = await db.select().from(tunnelIngressRules).where(eq(tunnelIngressRules.source, 'auto'));
+
+    for (const rule of autoRules) {
+      const pattern = opts.enabled ? opts.forbiddenBy(rule.hostname) : undefined;
+      if (pattern === undefined) {
+        if (rule.forbiddenAt) {
+          await db.update(tunnelIngressRules).set({ forbiddenAt: null, forbiddenBy: null }).where(eq(tunnelIngressRules.id, rule.id));
+        }
+        continue;
+      }
+      const [tunnelRecord] = await db.select().from(tunnels).where(eq(tunnels.id, rule.tunnelId)).limit(1);
+      const event = {
+        record: {
+          id: rule.id,
+          type: 'CNAME',
+          name: rule.hostname,
+          content: tunnelRecord ? `${tunnelRecord.tunnelId}.cfargotunnel.com` : '',
+        },
+        providerId: this.providerId ?? '',
+        reason: 'forbidden_by_rule' as const,
+        pattern,
+        source: { kind: 'tunnel' },
+      };
+      if (!rule.forbiddenAt || rule.forbiddenBy !== pattern) {
+        const removeAt = new Date(now.getTime() + graceMs);
+        await db.update(tunnelIngressRules).set({ forbiddenAt: now, forbiddenBy: pattern }).where(eq(tunnelIngressRules.id, rule.id));
+        this.logger.info({ hostname: rule.hostname, pattern, removeAt }, 'Tunnel route forbidden by a provider rule: removal pending');
+        eventBus.publish(EventTypes.DNS_RECORD_ORPHANED, {
+          ...event,
+          gracePeriodMinutes: opts.gracePeriodMinutes,
+          removeAt: removeAt.toISOString(),
+        });
+        continue;
+      }
+      if (now.getTime() - new Date(rule.forbiddenAt).getTime() < graceMs) continue;
+      try {
+        if (tunnelRecord) {
+          await this.tunnelProvider.removeRoute(tunnelRecord.tunnelId, rule.hostname);
+          await this.tunnelProvider.cleanupRouteDns(rule.hostname);
+        }
+        await db.delete(tunnelIngressRules).where(eq(tunnelIngressRules.id, rule.id));
+        this.logger.info({ hostname: rule.hostname, pattern }, 'Removed tunnel route a provider rule forbids');
+        eventBus.publish(EventTypes.DNS_RECORD_DELETED, event);
+      } catch (error) {
+        this.logger.error({ error, hostname: rule.hostname }, 'Failed to remove tunnel route a provider rule forbids');
       }
     }
   }
