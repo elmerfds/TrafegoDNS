@@ -138,7 +138,7 @@ import {
   createOverrideFromRecord,
 } from '../controllers/overridesController.js';
 
-import { listHostnames, explainHostnameHandler } from '../controllers/hostnamesController.js';
+import { listHostnames, explainHostnameHandler, refreshHostnames } from '../controllers/hostnamesController.js';
 
 import {
   listPreferences,
@@ -223,6 +223,7 @@ const hostnamesRouter = Router();
 hostnamesRouter.use(authenticate);
 hostnamesRouter.get('/', requirePermission('read'), listHostnames);
 hostnamesRouter.get('/:hostname/explain', requirePermission('read'), explainHostnameHandler);
+hostnamesRouter.post('/refresh', requirePermission('write'), refreshHostnames);
 router.use('/hostnames', hostnamesRouter);
 
 // Providers routes

@@ -66,3 +66,32 @@ export const explainHostnameHandler = asyncHandler(async (req: Request, res: Res
   const data = await explainHostname(hostname, manager.getLastSyncTrace(), manager.getAllProviders());
   res.json({ success: true, data });
 });
+
+interface Pollable {
+  forcePoll(): Promise<void>;
+}
+
+/**
+ * POST /hostnames/refresh
+ * Poll Traefik (or Docker, in direct mode) now and wait for the resulting sync, so the
+ * explain and list endpoints reflect the current routers. Returns when that sync is done.
+ */
+export const refreshHostnames = asyncHandler(async (_req: Request, res: Response) => {
+  const manager = dnsManager();
+  const before = manager.getLastSyncTrace()?.syncedAt ?? null;
+  const token = [ServiceTokens.TRAEFIK_MONITOR, ServiceTokens.DIRECT_MONITOR].find((t) => container.has(t));
+  if (!token) {
+    throw new ApiError(503, 'No Traefik or Docker monitor is running, so there is nothing to poll', 'NO_MONITOR');
+  }
+  const monitor = container.resolveSync<Pollable>(token);
+  await monitor.forcePoll();
+  await manager.whenIdle();
+  const after = manager.getLastSyncTrace()?.syncedAt ?? null;
+  res.json({
+    success: true,
+    data: {
+      lastSyncAt: after ? after.toISOString() : null,
+      refreshed: after !== null && (before === null || after > before),
+    },
+  });
+});

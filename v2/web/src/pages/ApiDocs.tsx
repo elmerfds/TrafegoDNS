@@ -169,11 +169,12 @@ const apiGroups: EndpointGroup[] = [
   },
   {
     name: 'Hostnames',
-    description: 'Why each hostname is (or is not) published, from the last sync (read-only). Response shapes: v2/docs/integration-api.md',
+    description: 'Why each hostname is (or is not) published, from the last sync. Response shapes: v2/docs/integration-api.md',
     basePath: '/api/v1/hostnames',
     endpoints: [
       { method: 'GET', path: '/', description: 'Explain every hostname from the last sync, plus names with records on file it did not account for. Filters: decision (comma-separated), search, warnings=true', auth: 'required', permission: 'read' },
       { method: 'GET', path: '/:hostname/explain', description: 'Explain one hostname: decision and reason, routing, per-provider targets with expected vs on-file record, policy (excluded, preserved, override), orphan and cleanup timing, warnings', auth: 'required', permission: 'read' },
+      { method: 'POST', path: '/refresh', description: 'Poll Traefik now and wait for the resulting sync, so explain and list are current', auth: 'required', permission: 'write' },
     ],
   },
   {

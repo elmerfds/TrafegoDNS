@@ -117,6 +117,7 @@ export class DNSManager {
   private lastInvalidExclusionWarning: string = '';
   /** Decision trace of the most recent completed sync (see hostnameDecisions.ts). */
   private lastTrace: SyncTrace | null = null;
+  private syncQueue: Promise<unknown> = Promise.resolve();
 
   constructor(config: ConfigManager) {
     this.config = config;
@@ -662,6 +663,22 @@ export class DNSManager {
     hostnames: string[],
     containerLabels: Record<string, Record<string, string>>,
     origins: Record<string, HostnameOrigin[]> = {}
+  ): Promise<{ stats: DNSManagerStats; processedHostnames: ProcessedHostname[] }> {
+    // One sync at a time, in the order they were requested
+    const run = this.syncQueue.then(() => this.runSync(hostnames, containerLabels, origins));
+    this.syncQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Resolves once every sync requested so far has finished. */
+  async whenIdle(): Promise<void> {
+    await this.syncQueue;
+  }
+
+  private async runSync(
+    hostnames: string[],
+    containerLabels: Record<string, Record<string, string>>,
+    origins: Record<string, HostnameOrigin[]>
   ): Promise<{ stats: DNSManagerStats; processedHostnames: ProcessedHostname[] }> {
     this.syncCount++;
     const traces = new Map<string, HostnameTrace>();

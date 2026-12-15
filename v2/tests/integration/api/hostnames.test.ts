@@ -5,6 +5,7 @@ import type { SyncTrace } from '../../../src/services/hostnameDecisions.js';
 
 let ctx: TestContext;
 let token: string;
+let polls = 0;
 const auth = () => ({ Authorization: `Bearer ${token}` });
 
 const trace: SyncTrace = {
@@ -28,6 +29,14 @@ beforeAll(async () => {
   container.registerInstance(ServiceTokens.DNS_MANAGER, {
     getLastSyncTrace: () => trace,
     getAllProviders: () => new Map(),
+    whenIdle: async () => { await new Promise((r) => setTimeout(r, 10)); },
+  });
+  container.registerInstance(ServiceTokens.TRAEFIK_MONITOR, {
+    forcePoll: async () => {
+      polls++;
+      // The sync the poll triggers finishes later; refresh must wait for it
+      setTimeout(() => { trace.syncedAt = new Date('2026-01-02T00:00:00Z'); }, 5);
+    },
   });
   token = (await login(ctx.app)).token;
 });
@@ -69,5 +78,15 @@ describe('GET /hostnames and /hostnames/:hostname/explain', () => {
       const res = await request(ctx.app).get(`/api/v1/hostnames/${encodeURIComponent(bad)}/explain`).set(auth());
       expect(res.status).toBe(400);
     }
+  });
+});
+
+describe('POST /hostnames/refresh', () => {
+  it('polls and waits for the sync before answering', async () => {
+    expect((await request(ctx.app).post('/api/v1/hostnames/refresh')).status).toBe(401);
+    const res = await request(ctx.app).post('/api/v1/hostnames/refresh').set(auth());
+    expect(res.status).toBe(200);
+    expect(polls).toBe(1);
+    expect(res.body.data).toEqual({ lastSyncAt: '2026-01-02T00:00:00.000Z', refreshed: true });
   });
 });

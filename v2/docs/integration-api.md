@@ -11,7 +11,9 @@ Enum values listed here are stable: new values may be added, existing ones are n
 
 TrafegoDNS records a decision for every hostname it sees during each sync. These endpoints read
 that record (from the most recent sync) together with the records TrafegoDNS has on file.
-They never trigger a sync; call `POST /dns/records/sync` first if you need fresh data.
+The two GET endpoints never trigger a sync. Call `POST /hostnames/refresh` first if you need
+fresh data. (`POST /dns/records/sync` only re-applies provider defaults to existing records and
+does not update these decisions.)
 
 ### `GET /hostnames/:hostname/explain`
 
@@ -107,3 +109,16 @@ Query: `decision` (comma-separated decisions), `search` (substring of the hostna
 ```jsonc
 { "success": true, "data": [Explanation, …], "meta": { "total": 42, "lastSyncAt": "…" } }
 ```
+
+### `POST /hostnames/refresh`
+
+Permission: `write`. Polls Traefik (or Docker, in direct mode) now and waits until the sync it
+triggers has finished, so the next explain or list call reflects the current routers. Returns
+503 if no monitor is running.
+
+```jsonc
+{ "success": true, "data": { "lastSyncAt": "2026-01-01T00:00:00.000Z", "refreshed": true } }
+```
+
+`refreshed` is false when the poll produced no new sync (for example, Traefik could not be
+reached); the data is then still from `lastSyncAt`.
