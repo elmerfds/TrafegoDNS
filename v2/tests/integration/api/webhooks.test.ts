@@ -22,6 +22,10 @@ describe('webhooks', () => {
     expect((await create('https://example.com/a', { secret: 'short' })).status).toBe(400);
   });
 
+  it('accepts the hostname decision events', async () => {
+    expect((await create('https://example.com/c', { events: ['hostname.decision_changed', 'hostname.excluded'] })).status).toBe(201);
+  });
+
   it('rejects unknown event types', async () => {
     expect((await create('https://example.com/b', { events: ['not.an.event'] })).status).toBe(400);
   });

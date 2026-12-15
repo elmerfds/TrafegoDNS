@@ -241,3 +241,78 @@ POST /api/v1/auth/api-keys          (signed-in session, not an API key)
 ```
 
 Unknown permission strings are rejected with 400.
+
+## Webhooks
+
+Manage webhooks at `/webhooks` (scope `webhooks:write`). Each delivery is a `POST` with:
+
+```jsonc
+{ "id": "<delivery uuid>", "event": "hostname.excluded", "timestamp": "2026-12-15T18:00:00.000Z", "data": { … } }
+```
+
+Headers: `X-Webhook-ID`, `X-Webhook-Event`, and when the webhook has a secret:
+
+- `X-Webhook-Timestamp`: Unix seconds at send time.
+- `X-Webhook-Signature-V2`: `t=<timestamp>,sha256=<hex HMAC-SHA256 of "<timestamp>.<raw body>">`.
+  Verify it and reject deliveries whose timestamp is outside your tolerance (for example 5
+  minutes) to stop replays.
+- `X-Webhook-Signature` (`sha256=<hex>`) and `X-Webhook-Signature-256` (`<hex>`): HMAC of the
+  body alone, kept for older receivers.
+
+Deliveries are retried up to 3 times. A Traefik reload can touch many names at once, so
+debounce on your side or rely on `system.sync.completed`.
+
+### Record events
+
+`dns.record.created`, `dns.record.updated`, `dns.record.deleted`, `dns.record.orphaned`:
+
+```jsonc
+{
+  "record": { "id": "…", "type": "CNAME", "name": "grafana.example.com", "content": "example.com" },  // id absent on updated
+  "providerId": "…",
+  "reason": "created",            // created | drift | config_changed (updated) | hostname_gone (orphaned) | orphan_cleanup (deleted)
+  "source": { "kind": "traefik", "router": "grafana@docker" },  // kind: traefik | container, or the
+                                   // record's stored source (traefik, direct, api…) for orphaned/deleted
+  "gracePeriodMinutes": 15         // orphaned only
+}
+```
+
+`updated` fires when a sync rewrites a record. `reason` is `drift` when the record at the
+provider was changed outside TrafegoDNS and has been put back, and `config_changed` when labels,
+settings or an override changed what TrafegoDNS wants.
+
+A key with `webhooks:write` can subscribe to every event, so its webhooks receive events for
+every hostname and provider, not only the ones its other scopes cover.
+
+### `system.sync.completed`
+
+Once per provider per sync in which records were created or updated, or the set of failed
+writes changed (not on polls where nothing changed, and not repeated while the same record keeps
+failing):
+
+```jsonc
+{ "providerId": "…", "recordsProcessed": 40, "recordsCreated": 1, "recordsUpdated": 0, "recordsDeleted": 0,
+  "errors": ["grafana.example.com (CNAME): <provider error>"] }
+```
+
+### Hostname events
+
+Emitted from the decision trace (see Hostnames). Nothing is sent for the first sync after
+TrafegoDNS starts, so a restart does not replay every name.
+
+`hostname.decision_changed`: a name's decision differs from the previous sync. A name that
+appears has `previous: "not_seen"`; one that disappears has `decision: "not_seen"`.
+
+```jsonc
+{
+  "hostname": "nas.home.example.com",
+  "previous": "published",
+  "decision": "excluded",          // any decision from the Decisions table, or not_seen
+  "reason": "Matches the excluded-hostname pattern *.home.example.com; …",
+  "pattern": "*.home.example.com", // when excluded
+  "targets": [{ "providerId": "…", "fqdn": "nas.home.example.com", "decision": "publish" }]
+}
+```
+
+`hostname.excluded`: the same payload (with `pattern` always set), sent when a name newly
+becomes excluded.

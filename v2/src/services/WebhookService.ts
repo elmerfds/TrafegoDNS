@@ -82,6 +82,15 @@ export class WebhookService {
       void this.dispatch('dns.record.orphaned', data);
     });
 
+    // Hostname decision events
+    eventBus.subscribe(EventTypes.HOSTNAME_DECISION_CHANGED, (data) => {
+      void this.dispatch('hostname.decision_changed', data);
+    });
+
+    eventBus.subscribe(EventTypes.HOSTNAME_EXCLUDED, (data) => {
+      void this.dispatch('hostname.excluded', data);
+    });
+
     // Tunnel events
     eventBus.subscribe(EventTypes.TUNNEL_CREATED, (data) => {
       void this.dispatch('tunnel.created', data);
@@ -412,14 +421,6 @@ export class WebhookService {
    */
   static generateSecret(length: number = 32): string {
     return randomBytes(length).toString('hex');
-  }
-
-  /**
-   * Verify a webhook signature
-   */
-  static verifySignature(payload: string, signature: string, secret: string): boolean {
-    const expected = createHmac('sha256', secret).update(payload).digest('hex');
-    return signature === expected || signature === `sha256=${expected}`;
   }
 
   /**
