@@ -1661,7 +1661,7 @@ export class DNSManager {
       const [tracked] = await db
         .select({ content: dnsRecords.content, ttl: dnsRecords.ttl, proxied: dnsRecords.proxied })
         .from(dnsRecords)
-        .where(and(eq(dnsRecords.providerId, providerId), eq(dnsRecords.name, record.name), eq(dnsRecords.type, record.type)))
+        .where(and(eq(dnsRecords.providerId, providerId), sql`lower(${dnsRecords.name}) = ${record.name.toLowerCase()}`, eq(dnsRecords.type, record.type)))
         .limit(1);
       const wantedUnchanged =
         !tracked ||

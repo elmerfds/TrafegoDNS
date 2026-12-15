@@ -54,6 +54,18 @@ describe('record events', () => {
     expect(updated[0]).toMatchObject({ reason: 'config_changed', record: { content: '192.0.2.20' } });
   });
 
+  it('config_changed is recognised whatever the case of the stored name', async () => {
+    h = await createDnsHarness();
+    await h.sync(['app.example.com'], { 'app.example.com': { 'dns.content': '192.0.2.10' } });
+    const { getDatabase } = await import('../../../src/database/connection.js');
+    const { dnsRecords } = await import('../../../src/database/schema/index.js');
+    await getDatabase().update(dnsRecords).set({ name: 'App.Example.com' });
+    const updated = capture(EventTypes.DNS_RECORD_UPDATED);
+    await h.sync(['app.example.com'], { 'app.example.com': { 'dns.content': '192.0.2.20' } });
+    await settle();
+    expect(updated[0]).toMatchObject({ reason: 'config_changed' });
+  });
+
   it('orphaned and deleted carry their reasons', async () => {
     h = await createDnsHarness();
     await h.setSetting('cleanup_orphaned', 'true');
