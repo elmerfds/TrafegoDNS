@@ -54,6 +54,9 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
     await ensureAdminUser(defaultAdminUsername, defaultAdminPassword, defaultAdminEmail);
   }
 
+  const { resetLoginThrottle } = await import('../../src/api/loginThrottle.js');
+  resetLoginThrottle();
+
   const { createApp } = await import('../../src/app.js');
   const app = createApp({ trustProxy: config.security.trustProxy });
 

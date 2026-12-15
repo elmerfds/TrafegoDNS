@@ -191,6 +191,7 @@ npm start
 | `API_HOST` | API server host | `0.0.0.0` |
 | `JWT_SECRET` | JWT signing secret (min 32 chars) | Auto-generated |
 | `JWT_EXPIRES_IN` | JWT token expiry | `24h` |
+| `TRUST_PROXY` | Proxies trusted for `X-Forwarded-For` (Express syntax). Set it to Traefik's IP or subnet, e.g. `172.18.0.0/16`, so clients that reach the app port directly cannot fake their IP | `loopback, linklocal, uniquelocal` |
 | `ENCRYPTION_KEY` | Key for provider credentials at rest (min 32 chars; Docker secret `encryption_key` also works) | Key file in `DATA_DIR` |
 | `POLL_INTERVAL` | Monitor poll interval (ms) | `60000` |
 | `CLEANUP_ORPHANED` | Enable orphan cleanup | `false` |

@@ -178,3 +178,29 @@ describe('API keys', () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe('per-account login throttle', () => {
+  it('locks an account after 10 failures even when each attempt claims a new IP', async () => {
+    const { resetLoginThrottle } = await import('../../../src/api/loginThrottle.js');
+    resetLoginThrottle();
+    const attempt = (password: string) => request(ctx.app).post('/api/v1/auth/login')
+      .set('X-Forwarded-For', nextClientIp()).send({ username: ADMIN.username, password });
+    for (let i = 0; i < 10; i++) expect((await attempt('Wrong!Password123')).status).toBe(401);
+    const locked = await attempt(ADMIN.password); // even the right password is refused while locked
+    expect(locked.status).toBe(429);
+    expect(locked.headers['retry-after']).toBeTruthy();
+    resetLoginThrottle();
+    expect((await attempt(ADMIN.password)).status).toBe(200);
+  });
+
+  it('a successful login clears earlier failures', async () => {
+    const { resetLoginThrottle } = await import('../../../src/api/loginThrottle.js');
+    resetLoginThrottle();
+    const attempt = (password: string) => request(ctx.app).post('/api/v1/auth/login')
+      .set('X-Forwarded-For', nextClientIp()).send({ username: ADMIN.username, password });
+    for (let i = 0; i < 9; i++) await attempt('Wrong!Password123');
+    expect((await attempt(ADMIN.password)).status).toBe(200);
+    for (let i = 0; i < 9; i++) await attempt('Wrong!Password123');
+    expect((await attempt(ADMIN.password)).status).toBe(200);
+  });
+});

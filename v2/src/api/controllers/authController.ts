@@ -21,6 +21,7 @@ import { getConfig } from '../../config/ConfigManager.js';
 import { sessionService, hashToken } from '../../services/SessionService.js';
 import { securityLogService } from '../../services/SecurityLogService.js';
 import { getClientIp, isRequestSecure } from '../requestUtils.js';
+import { loginLockedFor, recordLoginFailure, clearLoginFailures } from '../loginThrottle.js';
 import { createChildLogger } from '../../core/Logger.js';
 import { ROLE_ALLOWED_PERMISSIONS, persistableUserId } from '../../core/syntheticUsers.js';
 
@@ -76,6 +77,21 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   const clientIp = getClientIp(req);
   const userAgent = req.headers['user-agent'];
 
+  const lockedFor = loginLockedFor(username);
+  if (lockedFor > 0) {
+    void securityLogService.logEvent({
+      eventType: 'login_failure',
+      ipAddress: clientIp,
+      userAgent,
+      authMethod: 'local',
+      success: false,
+      failureReason: 'account_throttled',
+      details: { username },
+    });
+    res.setHeader('Retry-After', String(lockedFor));
+    throw new ApiError(429, 'Too many failed sign-in attempts for this account. Try again later.', 'RATE_LIMITED');
+  }
+
   const db = getDatabase();
   const [user] = await db
     .select()
@@ -85,6 +101,7 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
 
   if (!user) {
     await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+    recordLoginFailure(username);
     void securityLogService.logEvent({
       eventType: 'login_failure',
       ipAddress: clientIp,
@@ -122,8 +139,11 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
       success: false,
       failureReason: 'invalid_password',
     });
+    recordLoginFailure(username);
     throw ApiError.unauthorized('Invalid credentials');
   }
+
+  clearLoginFailures(username);
 
   // Update last login
   await db
