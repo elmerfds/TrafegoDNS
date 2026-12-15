@@ -7,6 +7,30 @@ import { excludedHostnames, settings } from '../database/schema/index.js';
 import { eq } from 'drizzle-orm';
 import { parseExclusionPatterns } from '../utils/hostnameExclusion.js';
 import type { ProviderRule } from './providerRules.js';
+import { INVALID_PROVIDER_LIST } from '../database/schema/index.js';
+import { createChildLogger } from '../core/Logger.js';
+
+const logger = createChildLogger({ service: 'Exclusions' });
+const warned = new Set<string>();
+
+const isInvalid = (list: string[] | null): boolean => list !== null && list[0] === INVALID_PROVIDER_LIST[0];
+
+/**
+ * A provider list that could not be read makes the entry publish nowhere (onlyTo []),
+ * rather than failing open or stopping the sync. Saving the entry again repairs it.
+ */
+function failClosedLists(
+  pattern: string,
+  onlyTo: string[] | null,
+  excludeFrom: string[] | null
+): { onlyTo: string[] | null; excludeFrom: string[] | null } {
+  if (!isInvalid(onlyTo) && !isInvalid(excludeFrom)) return { onlyTo, excludeFrom };
+  if (!warned.has(pattern)) {
+    warned.add(pattern);
+    logger.warn({ pattern }, 'Exclusion entry has an unreadable provider list; matching names are published nowhere until it is saved again');
+  }
+  return { onlyTo: [], excludeFrom: null };
+}
 
 export interface ExclusionRule {
   /** null for patterns from the environment. */
@@ -35,8 +59,7 @@ export async function loadExclusionRules(): Promise<ExclusionRule[]> {
   const rules: ExclusionRule[] = rows.map((r) => ({
     id: r.id,
     pattern: r.pattern,
-    onlyTo: r.onlyTo ?? null,
-    excludeFrom: r.excludeFrom ?? null,
+    ...failClosedLists(r.pattern, r.onlyTo ?? null, r.excludeFrom ?? null),
     note: r.note,
     createdBy: r.createdBy,
     source: 'list',

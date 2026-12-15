@@ -111,3 +111,15 @@ describe('excludeFrom', () => {
     expect((await explain('app.example.com')).decision).toBe('no_allowed_provider');
   });
 });
+
+describe('unreadable provider lists', () => {
+  it('fail closed: the entry publishes nowhere and syncing continues', async () => {
+    h = await createDnsHarness({ providers: [{ id: 'cf' }] });
+    await h.addRule('app.example.com', { excludeFrom: ['other'] });
+    const { getSqliteDatabase } = await import('../../../src/database/connection.js');
+    getSqliteDatabase()!.prepare("UPDATE excluded_hostnames SET exclude_from = '{not json' WHERE pattern = 'app.example.com'").run();
+    await h.sync(['app.example.com', 'web.example.com']);
+    expect(names(0)).toEqual(['web.example.com']);
+    expect((await explain('app.example.com')).decision).toBe('no_allowed_provider');
+  });
+});

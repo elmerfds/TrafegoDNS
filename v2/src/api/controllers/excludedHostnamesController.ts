@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDatabase } from '../../database/connection.js';
-import { excludedHostnames, providers, type ExcludedHostname } from '../../database/schema/index.js';
+import { excludedHostnames, providers, INVALID_PROVIDER_LIST, type ExcludedHostname } from '../../database/schema/index.js';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { isValidExclusionPattern, normalizeHostname } from '../../utils/hostnameExclusion.js';
 import { envExclusions, loadExclusionRules, type ExclusionRule, unmigratedPatterns, clearUnmigratedPatterns } from '../../services/exclusions.js';
@@ -56,12 +56,18 @@ async function resolveProviders(field: string, refs: string[] | null | undefined
   return ids;
 }
 
+/** An unreadable list shows as onlyTo [] (published nowhere), matching how syncs treat it. */
+function readableLists(r: ExcludedHostname): Pick<ExclusionRule, 'onlyTo' | 'excludeFrom'> {
+  const bad = (l: string[] | null) => l !== null && l[0] === INVALID_PROVIDER_LIST[0];
+  if (bad(r.onlyTo) || bad(r.excludeFrom)) return { onlyTo: [], excludeFrom: null };
+  return { onlyTo: r.onlyTo ?? null, excludeFrom: r.excludeFrom ?? null };
+}
+
 function toRule(r: ExcludedHostname): ExclusionRule {
   return {
     id: r.id,
     pattern: r.pattern,
-    onlyTo: r.onlyTo ?? null,
-    excludeFrom: r.excludeFrom ?? null,
+    ...readableLists(r),
     note: r.note,
     createdBy: r.createdBy,
     source: 'list',

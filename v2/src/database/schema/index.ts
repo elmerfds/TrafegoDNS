@@ -1,7 +1,7 @@
 /**
  * Database schema definitions using Drizzle ORM
  */
-import { sqliteTable, text, integer, real, blob } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, blob, customType } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
 // Common timestamp columns
@@ -237,6 +237,28 @@ export const hostnameOverrides = sqliteTable('hostname_overrides', {
   ...timestamps,
 });
 
+/** Marker for a provider list column that does not hold a JSON array of strings. */
+export const INVALID_PROVIDER_LIST: readonly string[] = Object.freeze(['\u0000invalid']);
+
+/**
+ * JSON array of provider ids. A malformed value (hand-edited database) reads as
+ * INVALID_PROVIDER_LIST instead of throwing, so one bad row cannot stop every sync;
+ * callers treat it as "publish nowhere".
+ */
+const providerIdList = customType<{ data: string[]; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: (value) => JSON.stringify(value),
+  fromDriver: (value) => {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) return parsed as string[];
+    } catch {
+      // fall through
+    }
+    return [...INVALID_PROVIDER_LIST];
+  },
+});
+
 /**
  * Excluded Hostnames table
  * Patterns TrafegoDNS never creates, updates or deletes records for (exact names or *.zone).
@@ -248,8 +270,8 @@ export const excludedHostnames = sqliteTable('excluded_hostnames', {
   pattern: text('pattern').notNull().unique(), // normalized: lowercase, no trailing dot
   note: text('note'),
   // Per-provider rules (provider ids). Neither set: excluded everywhere. Only one may be set.
-  onlyTo: text('only_to', { mode: 'json' }).$type<string[]>(), // publish only to these (fail closed)
-  excludeFrom: text('exclude_from', { mode: 'json' }).$type<string[]>(), // never publish to these
+  onlyTo: providerIdList('only_to'), // publish only to these (fail closed)
+  excludeFrom: providerIdList('exclude_from'), // never publish to these
   createdBy: text('created_by'), // username or API key name that added it
   ...timestamps,
 });
