@@ -67,6 +67,7 @@ describe('a key with only Gatehouse scopes', () => {
     ['GET', '/api/v1/preferences'],
     ['GET', '/api/v1/auth/api-keys'],
     ['GET', '/api/v1/auth/sessions'],
+    ['GET', '/api/v1/auth/me'],
     ['POST', '/api/v1/auth/api-keys'],
   ])('cannot %s %s', async (method, path) => {
     const req = request(ctx.app)[method.toLowerCase() as 'get' | 'post' | 'put'](path).set(as());

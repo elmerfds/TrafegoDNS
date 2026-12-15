@@ -199,7 +199,7 @@ router.get('/auth/oidc/callback', authRateLimit, oidcCallback);
 const authRouter = Router();
 authRouter.post('/login', authRateLimit, login);
 authRouter.post('/logout', authenticate, logout);
-authRouter.get('/me', authenticate, getCurrentUser);
+authRouter.get('/me', authenticate, denyScopedKeys, getCurrentUser);
 authRouter.put('/profile', authenticate, requireInteractiveSession, auditMiddleware, updateProfile);
 authRouter.post('/api-keys', authenticate, requireInteractiveSession, auditMiddleware, createApiKeyHandler);
 authRouter.get('/api-keys', authenticate, denyScopedKeys, listApiKeys);

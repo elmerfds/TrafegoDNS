@@ -215,7 +215,7 @@ POST /api/v1/excluded-hostnames
 
 Besides `*`, `read` and `write`, an API key can hold resource scopes. A key with only scopes
 reaches exactly the endpoints below and nothing else: no provider admin, tunnels, record
-create/update/delete, users, settings, audit or logs, preferences, or key and session lists.
+create/update/delete, users, settings, audit or logs, preferences, key and session lists, or `/auth/me`.
 `X:write` includes `X:read`. Keys are still capped by the owner's current role: a readonly
 owner can grant only `:read` scopes, and demoting the owner disables write scopes at once.
 Keys cannot create keys.
