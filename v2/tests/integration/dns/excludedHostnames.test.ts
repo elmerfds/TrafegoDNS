@@ -18,7 +18,7 @@ async function setup(excluded: string) {
   h = await createDnsHarness();
   await h.setSetting('cleanup_orphaned', 'true');
   await h.setSetting('cleanup_grace_period', '0');
-  await h.setSetting('excluded_hostnames', excluded);
+  await h.setExclusions(excluded);
   return h;
 }
 
@@ -54,7 +54,7 @@ describe('excluded hostnames', () => {
     await setup('');
     await h!.sync(['app.example.com', 'grafana.example.com']);
     const before = remote().find((r) => r.name === 'grafana.example.com')!;
-    await h!.setSetting('excluded_hostnames', 'grafana.example.com');
+    await h!.setExclusions('grafana.example.com');
     await h!.sync(['app.example.com', 'grafana.example.com'], {
       'grafana.example.com': { 'dns.type': 'A', 'dns.content': '192.0.2.99' },
     });
@@ -64,7 +64,7 @@ describe('excluded hostnames', () => {
   it('orphan cleanup leaves TrafegoDNS-created records alone once they are excluded', async () => {
     await setup('');
     await h!.sync(['app.example.com', 'grafana.home.example.com']);
-    await h!.setSetting('excluded_hostnames', '*.home.example.com');
+    await h!.setExclusions('*.home.example.com');
     await h!.sync(['app.example.com']);
     await h!.sync(['app.example.com']); // grace period (0) elapsed
     expect(remoteNames()).toEqual(['app.example.com', 'grafana.home.example.com']);
@@ -85,7 +85,7 @@ describe('excluded hostnames', () => {
   it('force re-sync does not rewrite excluded records', async () => {
     await setup('');
     await h!.sync(['grafana.example.com']);
-    await h!.setSetting('excluded_hostnames', 'grafana.example.com');
+    await h!.setExclusions('grafana.example.com');
     const res = await h!.manager.forceResyncRecords();
     expect(res.updated).toBe(0);
   });
@@ -97,8 +97,12 @@ describe('excluded hostnames', () => {
     expect(remoteNames()).toEqual(['app.example.com']);
   });
 
-  it('rejects invalid patterns through the settings service', async () => {
+  it('the list and EXCLUDED_HOSTNAMES both apply', async () => {
+    process.env.EXCLUDED_HOSTNAMES = 'env.example.com';
     h = await createDnsHarness();
-    await expect(h.setSetting('excluded_hostnames', 'foo*.example.com')).rejects.toThrow(/Invalid hostname pattern/);
+    await h.setExclusions('list.example.com');
+    await h.sync(['env.example.com', 'list.example.com', 'app.example.com']);
+    expect(remoteNames()).toEqual(['app.example.com']);
   });
+
 });

@@ -237,11 +237,25 @@ export const hostnameOverrides = sqliteTable('hostname_overrides', {
   ...timestamps,
 });
 
+/**
+ * Excluded Hostnames table
+ * Patterns TrafegoDNS never creates, updates or deletes records for (exact names or *.zone).
+ * EXCLUDED_HOSTNAMES in the environment adds read-only patterns on top of these rows.
+ */
+export const excludedHostnames = sqliteTable('excluded_hostnames', {
+  id: text('id').primaryKey(),
+  pattern: text('pattern').notNull().unique(), // normalized: lowercase, no trailing dot
+  note: text('note'),
+  createdBy: text('created_by'), // username or API key name that added it
+  ...timestamps,
+});
+
 // Export types inferred from schema
 export type Provider = typeof providers.$inferSelect;
 export type NewProvider = typeof providers.$inferInsert;
 
 export type DNSRecord = typeof dnsRecords.$inferSelect;
+export type ExcludedHostname = typeof excludedHostnames.$inferSelect;
 export type NewDNSRecord = typeof dnsRecords.$inferInsert;
 
 export type Tunnel = typeof tunnels.$inferSelect;

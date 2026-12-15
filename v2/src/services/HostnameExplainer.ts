@@ -7,7 +7,8 @@ import { getDatabase } from '../database/connection.js';
 import { dnsRecords, hostnameOverrides, preservedHostnames, providers } from '../database/schema/index.js';
 import type { DNSRecord as DbRecord } from '../database/schema/index.js';
 import { getSettingsService } from './SettingsService.js';
-import { findExclusionMatch, normalizeHostname, parseExclusionPatterns } from '../utils/hostnameExclusion.js';
+import { findExclusionMatch, normalizeHostname } from '../utils/hostnameExclusion.js';
+import { loadExclusionPatterns } from './exclusions.js';
 import type {
   ExpectedRecord,
   HostnameDecision,
@@ -199,7 +200,7 @@ async function loadContext(trace: SyncTrace | null, liveProviders: Map<string, P
     trace,
     providers: providerMap,
     records,
-    exclusionPatterns: parseExclusionPatterns(settings.get<string>('excluded_hostnames')).patterns,
+    exclusionPatterns: await loadExclusionPatterns(),
     preserved: preserved.map((p) => p.hostname.toLowerCase()),
     overrides: overrides.map((o) => ({ ...o, hostname: o.hostname.toLowerCase() })),
     cleanupEnabled: settings.get<boolean>('cleanup_orphaned') === true,

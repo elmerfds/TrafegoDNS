@@ -122,3 +122,38 @@ waits until the syncs they trigger have finished, so the next explain or list ca
 
 `refreshed` is false when the poll produced no new sync (for example, Traefik could not be
 reached); the data is then still from `lastSyncAt`.
+
+## Excluded hostnames
+
+Names TrafegoDNS never creates, updates or deletes, from any source. Matching is
+case-insensitive and ignores a trailing dot. A pattern is an exact name (`grafana.example.com`)
+or a leading wildcard (`*.home.example.com`: any depth below, not `home.example.com` itself).
+Changes apply at the next sync; call `POST /hostnames/refresh` and then the explain endpoint to
+confirm one took effect.
+
+Excluding a name freezes a record that already exists: TrafegoDNS stops updating it and never
+deletes it. The explain endpoint warns about that case.
+
+`ExclusionRule`:
+
+```jsonc
+{
+  "id": "…",                      // null for EXCLUDED_HOSTNAMES patterns
+  "pattern": "*.home.example.com",
+  "note": "local only",           // or null
+  "createdBy": "api-key:gatehouse", // "api-key:<key name>", a username, "migration", or null
+  "source": "list",               // list (editable) | env (EXCLUDED_HOSTNAMES, read-only)
+  "createdAt": "…", "updatedAt": "…"  // null for env
+}
+```
+
+| method | path | permission | body | result |
+|---|---|---|---|---|
+| GET | `/excluded-hostnames` | read | | `ExclusionRule[]`, `meta: { total, invalidEnvPatterns: string[] }` |
+| GET | `/excluded-hostnames/:id` | read | | `ExclusionRule` |
+| POST | `/excluded-hostnames` | write | `{ pattern, note? }` | 201 `ExclusionRule`; 409 if the pattern is already listed; 400 if invalid |
+| PUT | `/excluded-hostnames/:id` | write | `{ pattern?, note? }` (note may be null) | `ExclusionRule` |
+| DELETE | `/excluded-hostnames/:id` | write | | the removed `ExclusionRule` |
+
+Every write is in the audit log with resource type `excluded_hostname`, and updates record
+the before and after values, so a client can undo its own change by restoring them.

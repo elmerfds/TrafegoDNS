@@ -6,7 +6,9 @@ import { drizzle, BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { existsSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
+import { randomUUID } from 'crypto';
 import { logger } from '../core/Logger.js';
+import { parseExclusionPatterns } from '../utils/hostnameExclusion.js';
 import * as schema from './schema/index.js';
 
 let db: BetterSQLite3Database<typeof schema> | null = null;
@@ -380,6 +382,18 @@ function createTablesDirectly(): void {
     )
   `);
 
+  // Create excluded_hostnames table
+  sqliteDb.exec(`
+    CREATE TABLE IF NOT EXISTS excluded_hostnames (
+      id TEXT PRIMARY KEY,
+      pattern TEXT NOT NULL UNIQUE,
+      note TEXT,
+      created_by TEXT,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+    )
+  `);
+
   // Run schema migrations for existing databases BEFORE creating indexes
   // This ensures new columns exist before we try to create indexes on them
   runSchemaMigrations(sqliteDb);
@@ -487,6 +501,39 @@ function runSchemaMigrationSteps(sqliteDb: Database.Database): void {
 
   // Allow tunnels.status = 'deleted' (used when a tunnel disappears from Cloudflare)
   migrateTunnelStatusConstraint(sqliteDb);
+
+  // Move a saved excluded_hostnames setting into the excluded_hostnames table
+  migrateExcludedHostnamesSetting(sqliteDb);
+}
+
+/**
+ * Exclusions used to be one comma-separated setting. Copy a saved value into the
+ * excluded_hostnames table (one row per valid pattern) and drop the setting row, so the
+ * table is the single source of truth. Invalid entries are logged and dropped.
+ * EXCLUDED_HOSTNAMES in the environment is not copied: it is read live as a read-only seed.
+ */
+function migrateExcludedHostnamesSetting(sqliteDb: Database.Database): void {
+  const hasSettings = sqliteDb
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'")
+    .get();
+  if (!hasSettings) return;
+  const row = sqliteDb.prepare("SELECT value FROM settings WHERE key = 'excluded_hostnames'").get() as
+    | { value: string }
+    | undefined;
+  if (!row) return;
+
+  const { patterns, invalid } = parseExclusionPatterns(row.value);
+  const insert = sqliteDb.prepare(
+    "INSERT OR IGNORE INTO excluded_hostnames (id, pattern, note, created_by) VALUES (?, ?, 'Moved from the excluded_hostnames setting', 'migration')"
+  );
+  sqliteDb.transaction(() => {
+    for (const pattern of patterns) insert.run(randomUUID(), pattern);
+    sqliteDb.prepare("DELETE FROM settings WHERE key = 'excluded_hostnames'").run();
+  })();
+  if (invalid.length > 0) {
+    logger.warn({ invalid }, 'Dropped invalid excluded hostname pattern(s) while moving the setting to the exclusions list');
+  }
+  logger.info({ count: patterns.length }, 'Moved the excluded_hostnames setting into the exclusions list');
 }
 
 /**

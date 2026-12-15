@@ -40,6 +40,14 @@ const NAVIGATION_ITEMS: SearchableItem[] = [
     icon: 'LayoutDashboard',
   },
   {
+    id: 'nav-excluded-hostnames',
+    label: 'Excluded Hostnames',
+    description: 'Hostnames TrafegoDNS never creates, updates or deletes (DNS Records → Excluded Hostnames)',
+    keywords: ['exclude', 'ignore', 'local', 'private', 'skip', 'internal'],
+    category: 'navigation',
+    route: '/dns',
+  },
+  {
     id: 'nav-dns',
     label: 'DNS Records',
     description: 'Manage DNS records across providers',
@@ -252,16 +260,6 @@ const SETTINGS_ITEMS: SearchableItem[] = [
     route: '/settings',
     settingsTab: 'dns',
     elementId: 'setting-dns_multi_provider_same_zone',
-  },
-  {
-    id: 'setting-excluded_hostnames',
-    label: 'Excluded Hostnames',
-    description: 'Hostnames TrafegoDNS never creates, updates or deletes',
-    keywords: ['exclude', 'ignore', 'local', 'private', 'skip', 'internal'],
-    category: 'settings',
-    route: '/settings',
-    settingsTab: 'dns',
-    elementId: 'setting-excluded_hostnames',
   },
 
   // Cleanup settings
