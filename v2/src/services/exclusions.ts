@@ -1,0 +1,71 @@
+/**
+ * Excluded hostnames: the editable list in the excluded_hostnames table plus read-only
+ * patterns from EXCLUDED_HOSTNAMES in the environment. Both apply; neither replaces the other.
+ */
+import { getDatabase } from '../database/connection.js';
+import { excludedHostnames, settings } from '../database/schema/index.js';
+import { eq } from 'drizzle-orm';
+import { parseExclusionPatterns } from '../utils/hostnameExclusion.js';
+
+export interface ExclusionRule {
+  /** null for patterns from the environment. */
+  id: string | null;
+  pattern: string;
+  note: string | null;
+  createdBy: string | null;
+  /** list: editable through the API. env: from EXCLUDED_HOSTNAMES, read-only. */
+  source: 'list' | 'env';
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/** Patterns from EXCLUDED_HOSTNAMES (read live, so tests and restarts see changes). */
+export function envExclusions(): { patterns: string[]; invalid: string[] } {
+  return parseExclusionPatterns(process.env.EXCLUDED_HOSTNAMES);
+}
+
+/** Every rule: list rows first (sorted by pattern), then environment patterns not already listed. */
+export async function loadExclusionRules(): Promise<ExclusionRule[]> {
+  const rows = await getDatabase().select().from(excludedHostnames).orderBy(excludedHostnames.pattern);
+  const rules: ExclusionRule[] = rows.map((r) => ({
+    id: r.id,
+    pattern: r.pattern,
+    note: r.note,
+    createdBy: r.createdBy,
+    source: 'list',
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  }));
+  const listed = new Set(rules.map((r) => r.pattern));
+  for (const pattern of envExclusions().patterns) {
+    if (listed.has(pattern)) continue;
+    rules.push({ id: null, pattern, note: null, createdBy: null, source: 'env', createdAt: null, updatedAt: null });
+  }
+  return rules;
+}
+
+/** Just the patterns, for matching. */
+export async function loadExclusionPatterns(): Promise<string[]> {
+  return (await loadExclusionRules()).map((r) => r.pattern);
+}
+
+const UNMIGRATED_KEY = 'excluded_hostnames_unmigrated';
+
+/** Saved patterns from the old setting that were not valid, so were not moved to the list. */
+export async function unmigratedPatterns(): Promise<string[]> {
+  const [row] = await getDatabase().select().from(settings).where(eq(settings.key, UNMIGRATED_KEY)).limit(1);
+  if (!row) return [];
+  try {
+    const value: unknown = JSON.parse(row.value);
+    return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Forget the unmigrated patterns once someone has dealt with them. */
+export async function clearUnmigratedPatterns(): Promise<string[]> {
+  const patterns = await unmigratedPatterns();
+  await getDatabase().delete(settings).where(eq(settings.key, UNMIGRATED_KEY));
+  return patterns;
+}

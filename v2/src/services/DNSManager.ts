@@ -14,7 +14,8 @@ import type { ConfigManager } from '../config/ConfigManager.js';
 import type { DNSRecord, DNSRecordCreateInput, DNSRecordType, ProviderType, ProviderDefaults, SettingSource } from '../types/index.js';
 import type { Logger } from 'pino';
 import { getSettingsService } from './SettingsService.js';
-import { parseExclusionPatterns, findExclusionMatch } from '../utils/hostnameExclusion.js';
+import { findExclusionMatch } from '../utils/hostnameExclusion.js';
+import { envExclusions, loadExclusionPatterns } from './exclusions.js';
 import type { TunnelManager } from './TunnelManager.js';
 import { container, ServiceTokens } from '../core/ServiceContainer.js';
 import { decryptCredentials } from '../utils/credentialCrypto.js';
@@ -113,7 +114,7 @@ export class DNSManager {
   private lastLoggedHostnameCount: number = 0;
   /** Hostnames already reported at info level as excluded (so each is announced once) */
   private announcedExclusions: Set<string> = new Set();
-  /** Last invalid excluded_hostnames value warned about (so the warning is not repeated every poll) */
+  /** Last invalid EXCLUDED_HOSTNAMES value warned about (so the warning is not repeated every poll) */
   private lastInvalidExclusionWarning: string = '';
   /** Decision trace of the most recent completed sync (see hostnameDecisions.ts). */
   private lastTrace: SyncTrace | null = null;
@@ -323,7 +324,7 @@ export class DNSManager {
     result.total = records.length;
     this.logger.info({ count: records.length }, 'Found managed records to re-sync');
 
-    const exclusionPatterns = this.getExclusionPatterns();
+    const exclusionPatterns = await this.getExclusionPatterns();
 
     for (const record of records) {
       try {
@@ -744,7 +745,7 @@ export class DNSManager {
         .map((r) => `${r.providerId}:${r.name.toLowerCase()}:${r.type}`)
     );
 
-    const exclusionPatterns = this.getExclusionPatterns();
+    const exclusionPatterns = await this.getExclusionPatterns();
     const excludedThisSync = new Map<string, string>();
 
     for (const hostname of hostnames) {
@@ -1081,17 +1082,16 @@ export class DNSManager {
   }
 
   /**
-   * Current excluded-hostname patterns (excluded_hostnames setting, seeded by EXCLUDED_HOSTNAMES)
+   * Current excluded-hostname patterns (the exclusions list plus EXCLUDED_HOSTNAMES)
    */
-  private getExclusionPatterns(): string[] {
-    const raw = getSettingsService().get<string>('excluded_hostnames');
-    const { patterns, invalid } = parseExclusionPatterns(raw);
+  private async getExclusionPatterns(): Promise<string[]> {
+    const { invalid } = envExclusions();
     const invalidKey = invalid.join(',');
     if (invalid.length > 0 && invalidKey !== this.lastInvalidExclusionWarning) {
-      this.logger.warn({ invalid }, 'Ignoring invalid excluded hostname pattern(s)');
+      this.logger.warn({ invalid }, 'Ignoring invalid pattern(s) in EXCLUDED_HOSTNAMES');
     }
     this.lastInvalidExclusionWarning = invalidKey;
-    return patterns;
+    return loadExclusionPatterns();
   }
 
   /**

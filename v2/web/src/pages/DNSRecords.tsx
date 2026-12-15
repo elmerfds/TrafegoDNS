@@ -3,13 +3,14 @@
  */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, Trash2, Edit, Shield, Globe, Search, X, Filter, Settings2, Download, Upload, Clock, Timer, ExternalLink, Lock, Unlock, AlertTriangle, FileText, Sliders, MessageSquare, CheckCircle, XCircle, Server } from 'lucide-react';
+import { Plus, RefreshCw, Trash2, Edit, Shield, Globe, Search, X, Filter, Settings2, Download, Upload, Clock, Timer, ExternalLink, Lock, Unlock, AlertTriangle, FileText, Sliders, MessageSquare, CheckCircle, XCircle, Server, Ban } from 'lucide-react';
 import { dnsApi, providersApi, preservedHostnamesApi, settingsApi, overridesApi, type DNSRecord, type CreateDNSRecordInput, type UpdateDNSRecordInput, type PreservedHostname, type HostnameOverride, type CreateOverrideInput, type UpdateOverrideInput, type ImportRecordsInput, type ImportRecordsResponse, type MultiCreateDNSRecordInput, type MultiCreateResult } from '../api';
 import { getProviderZone, convertHostname, convertContent, isHostnameContentType } from '../utils/zoneConversion';
 import { preferencesApi, DEFAULT_DNS_TABLE_PREFERENCES, type TableViewPreference } from '../api/preferences';
+import { ExcludedHostnamesTab } from '../components/ExcludedHostnamesTab';
 import { Button, Pagination, Badge, Modal, ModalFooter, Alert, Select, DataTable, ColumnCustomizer, ProviderCell, type DataTableColumn } from '../components/common';
 
-type TabType = 'records' | 'overrides' | 'preserved';
+type TabType = 'records' | 'overrides' | 'preserved' | 'excluded';
 
 export function DNSRecordsPage() {
   const [activeTab, setActiveTab] = useState<TabType>('records');
@@ -52,6 +53,17 @@ export function DNSRecordsPage() {
             <Shield className="w-4 h-4" />
             Preserved Hostnames
           </button>
+          <button
+            onClick={() => setActiveTab('excluded')}
+            className={`flex items-center gap-2 py-4 px-1 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'excluded'
+                ? 'border-primary-500 text-primary-600 dark:text-primary-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+            }`}
+          >
+            <Ban className="w-4 h-4" />
+            Excluded Hostnames
+          </button>
         </nav>
       </div>
 
@@ -59,6 +71,7 @@ export function DNSRecordsPage() {
       {activeTab === 'records' && <DNSRecordsTab />}
       {activeTab === 'overrides' && <OverridesTab />}
       {activeTab === 'preserved' && <PreservedHostnamesTab />}
+      {activeTab === 'excluded' && <ExcludedHostnamesTab />}
     </div>
   );
 }

@@ -43,7 +43,7 @@ describe('hostname explain', () => {
   it('excluded: names the pattern, and warns when a record still exists', async () => {
     h = await createDnsHarness();
     await h.sync(['grafana.home.example.com']);
-    await h.setSetting('excluded_hostnames', '*.home.example.com');
+    await h.setExclusions('*.home.example.com');
     await h.sync(['grafana.home.example.com']);
     const e = await explain('grafana.home.example.com');
     expect(e.decision).toBe('excluded');
@@ -56,7 +56,7 @@ describe('hostname explain', () => {
 
   it('a short name excluded at its FQDN names the pattern', async () => {
     h = await createDnsHarness({ env: { DNS_ROUTING_MODE: 'default-only' } });
-    await h.setSetting('excluded_hostnames', 'app.example.com');
+    await h.setExclusions('app.example.com');
     await h.sync(['app']);
     const e = await explain('app');
     expect(e.decision).toBe('excluded');
@@ -133,7 +133,7 @@ describe('hostname explain', () => {
 
   it('not_seen with nothing on file still reports policy that would apply', async () => {
     h = await createDnsHarness();
-    await h.setSetting('excluded_hostnames', '*.home.example.com');
+    await h.setExclusions('*.home.example.com');
     const e = await explain('new.home.example.com');
     expect(e.decision).toBe('not_seen');
     expect(e.lastSyncAt).toBeNull();
@@ -146,7 +146,7 @@ describe('hostname explain', () => {
     await h.setSetting('cleanup_orphaned', 'true');
     await h.setSetting('cleanup_grace_period', '60');
     await h.sync(['old.example.com', 'b.example.com']);
-    await h.setSetting('excluded_hostnames', 'x.example.com');
+    await h.setExclusions('x.example.com');
     await h.sync(['b.example.com', 'x.example.com', 'a.other.org']);
     const list = await all();
     expect(list.map((e) => [e.hostname, e.decision])).toEqual([

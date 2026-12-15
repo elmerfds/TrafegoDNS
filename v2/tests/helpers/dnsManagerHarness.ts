@@ -12,6 +12,8 @@ export interface DnsHarness {
   providers: FakeProvider[];
   db: ReturnType<typeof import('../../src/database/connection.js').getDatabase>;
   setSetting: (key: string, value: string) => Promise<void>;
+  /** Replace the exclusions list with these patterns (comma-separated, as EXCLUDED_HOSTNAMES). */
+  setExclusions: (patterns: string) => Promise<void>;
   sync: (hostnames: string[], labels?: Record<string, Record<string, string>>) => Promise<void>;
   tracked: () => Promise<Array<Record<string, unknown>>>;
   cleanup: () => Promise<void>;
@@ -58,6 +60,18 @@ export async function createDnsHarness(opts: { providers?: Array<{ id: string; z
   return {
     manager, providers: fakes, db: getDatabase(),
     setSetting: async (k, v) => { await settings.set(k, v); },
+    setExclusions: async (patterns) => {
+      const { excludedHostnames } = await import('../../src/database/schema/index.js');
+      const { parseExclusionPatterns } = await import('../../src/utils/hostnameExclusion.js');
+      const { patterns: parsed, invalid } = parseExclusionPatterns(patterns);
+      if (invalid.length > 0) throw new Error(`invalid test patterns: ${invalid.join(', ')}`);
+      const d = getDatabase();
+      await d.delete(excludedHostnames);
+      const at = new Date();
+      for (const [i, pattern] of parsed.entries()) {
+        await d.insert(excludedHostnames).values({ id: `ex-${i}`, pattern, createdAt: at, updatedAt: at });
+      }
+    },
     sync: async (hostnames, labels = {}) => { await manager.processHostnames(hostnames, labels); },
     tracked: async () => (await getDatabase().select().from(dnsRecords)) as Array<Record<string, unknown>>,
     cleanup: async () => { closeDatabase(); rmSync(dataDir, { recursive: true, force: true }); },

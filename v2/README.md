@@ -355,7 +355,8 @@ labels:
 
 Some names should never reach a public DNS provider, for example local-only services resolved by your
 home DNS. Traefik file-provider routers have no labels, so `dns.skip=true` cannot opt them out.
-List them in `EXCLUDED_HOSTNAMES` (or **Settings → DNS → Excluded Hostnames** in the web UI):
+Add them under **DNS Records → Excluded Hostnames** in the web UI, through the API
+(`POST /api/v1/excluded-hostnames`), or in `EXCLUDED_HOSTNAMES`:
 
 ```env
 EXCLUDED_HOSTNAMES=*.home.example.com,grafana.internal.example.com
@@ -372,8 +373,11 @@ records alone, including ones you created by hand. Records you edit yourself thr
 are not blocked. The first time a hostname is skipped, TrafegoDNS logs it at `info` with the pattern
 that excluded it. Each poll logs a `debug` summary.
 
-As with other settings, a value saved in the web UI takes precedence over the environment variable;
-resetting the setting falls back to `EXCLUDED_HOSTNAMES`.
+Patterns from `EXCLUDED_HOSTNAMES` and the list in the web UI both apply. Environment patterns show in
+the list as read-only; change the variable to remove them. Upgrading from a version that stored
+exclusions as a setting moves the saved value into the list on first start.
+
+To see why a particular name is or isn't published, use `GET /api/v1/hostnames/<name>/explain`.
 
 ## Security Features
 

@@ -7,7 +7,6 @@ import { settings as settingsTable } from '../database/schema/index.js';
 import { eq } from 'drizzle-orm';
 import { eventBus, EventTypes } from '../core/EventBus.js';
 import { logger, setLogLevel, type LogLevel } from '../core/Logger.js';
-import { parseExclusionPatterns } from '../utils/hostnameExclusion.js';
 
 export type SettingType = 'string' | 'number' | 'boolean' | 'select';
 
@@ -151,16 +150,6 @@ export const SETTINGS_SCHEMA: SettingDefinition[] = [
     category: 'dns',
     restartRequired: false,
     envVar: 'DNS_CACHE_REFRESH_INTERVAL',
-  },
-  {
-    key: 'excluded_hostnames',
-    label: 'Excluded Hostnames',
-    description: 'Comma-separated hostnames TrafegoDNS never creates, updates or deletes, from any source (e.g. local-only names). Exact names or leading wildcards: *.home.example.com matches any name below home.example.com but not home.example.com itself. Case-insensitive.',
-    type: 'string',
-    default: '',
-    category: 'dns',
-    restartRequired: false,
-    envVar: 'EXCLUDED_HOSTNAMES',
   },
 
   // Cleanup settings
@@ -441,13 +430,6 @@ export class SettingsService {
     } else if (definition.type === 'boolean') {
       if (!['true', 'false', '1', '0'].includes(value.toLowerCase())) {
         throw new Error(`Invalid boolean value for ${key}. Use true/false or 1/0`);
-      }
-    }
-
-    if (key === 'excluded_hostnames') {
-      const { invalid } = parseExclusionPatterns(value);
-      if (invalid.length > 0) {
-        throw new Error(`Invalid hostname pattern(s) for ${key}: ${invalid.join(', ')}. Use exact names or *.example.com`);
       }
     }
 

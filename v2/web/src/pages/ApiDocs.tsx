@@ -178,6 +178,18 @@ const apiGroups: EndpointGroup[] = [
     ],
   },
   {
+    name: 'Excluded Hostnames',
+    description: 'Names TrafegoDNS never creates, updates or deletes. EXCLUDED_HOSTNAMES patterns are listed too, with source "env" and id null (read-only)',
+    basePath: '/api/v1/excluded-hostnames',
+    endpoints: [
+      { method: 'GET', path: '/', description: 'List exclusions (list entries, then environment patterns)', auth: 'required', permission: 'read' },
+      { method: 'GET', path: '/:id', description: 'Get one exclusion', auth: 'required', permission: 'read' },
+      { method: 'POST', path: '/', description: 'Add an exclusion (exact name or *.zone)', auth: 'required', permission: 'write', body: { pattern: 'string', note: 'string?' } },
+      { method: 'PUT', path: '/:id', description: 'Change the pattern or note', auth: 'required', permission: 'write', body: { pattern: 'string?', note: 'string | null?' } },
+      { method: 'DELETE', path: '/:id', description: 'Remove an exclusion', auth: 'required', permission: 'write' },
+    ],
+  },
+  {
     name: 'Preserved Hostnames',
     description: 'Hostnames protected from cleanup',
     basePath: '/api/v1/preserved-hostnames',

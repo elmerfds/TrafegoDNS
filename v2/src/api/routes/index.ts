@@ -139,6 +139,14 @@ import {
 } from '../controllers/overridesController.js';
 
 import { listHostnames, explainHostnameHandler, refreshHostnames } from '../controllers/hostnamesController.js';
+import {
+  listExcludedHostnames,
+  getExcludedHostname,
+  createExcludedHostname,
+  updateExcludedHostname,
+  deleteExcludedHostname,
+  clearUnmigrated,
+} from '../controllers/excludedHostnamesController.js';
 
 import {
   listPreferences,
@@ -332,6 +340,18 @@ preservedRouter.get('/:id', requirePermission('read'), getPreservedHostname);
 preservedRouter.put('/:id', requirePermission('write'), updatePreservedHostname);
 preservedRouter.delete('/:id', requirePermission('write'), deletePreservedHostname);
 router.use('/preserved-hostnames', preservedRouter);
+
+// Excluded Hostnames routes (names TrafegoDNS never creates, updates or deletes)
+const excludedRouter = Router();
+excludedRouter.use(authenticate);
+excludedRouter.use(auditMiddleware);
+excludedRouter.get('/', requirePermission('read'), listExcludedHostnames);
+excludedRouter.post('/', requirePermission('write'), createExcludedHostname);
+excludedRouter.delete('/unmigrated', requirePermission('write'), clearUnmigrated);
+excludedRouter.get('/:id', requirePermission('read'), getExcludedHostname);
+excludedRouter.put('/:id', requirePermission('write'), updateExcludedHostname);
+excludedRouter.delete('/:id', requirePermission('write'), deleteExcludedHostname);
+router.use('/excluded-hostnames', excludedRouter);
 
 // Hostname Overrides routes (per-hostname settings that persist across syncs)
 const overridesRouter = Router();
