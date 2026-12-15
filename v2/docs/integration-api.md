@@ -270,14 +270,19 @@ debounce on your side or rely on `system.sync.completed`.
 {
   "record": { "id": "…", "type": "CNAME", "name": "grafana.example.com", "content": "example.com" },  // id absent on updated
   "providerId": "…",
-  "reason": "created",            // created | drift | hostname_gone (orphaned) | orphan_cleanup (deleted)
+  "reason": "created",            // created | drift | config_changed (updated) | hostname_gone (orphaned) | orphan_cleanup (deleted)
   "source": { "kind": "traefik", "router": "grafana@docker" },  // kind: traefik | container, or the
                                    // record's stored source (traefik, direct, api…) for orphaned/deleted
   "gracePeriodMinutes": 15         // orphaned only
 }
 ```
 
-`updated` fires when a sync rewrites a record that drifted from what TrafegoDNS expects.
+`updated` fires when a sync rewrites a record. `reason` is `drift` when the record at the
+provider was changed outside TrafegoDNS and has been put back, and `config_changed` when labels,
+settings or an override changed what TrafegoDNS wants.
+
+A key with `webhooks:write` can subscribe to every event, so its webhooks receive events for
+every hostname and provider, not only the ones its other scopes cover.
 
 ### `system.sync.completed`
 

@@ -44,6 +44,16 @@ describe('record events', () => {
     expect(updated[0]).toMatchObject({ providerId: 'p1', reason: 'drift', record: { name: 'app.example.com', content: '192.0.2.1' } });
   });
 
+  it('a label change is published as updated with reason config_changed', async () => {
+    h = await createDnsHarness();
+    await h.sync(['app.example.com'], { 'app.example.com': { 'dns.content': '192.0.2.10' } });
+    const updated = capture(EventTypes.DNS_RECORD_UPDATED);
+    await h.sync(['app.example.com'], { 'app.example.com': { 'dns.content': '192.0.2.20' } });
+    await settle();
+    expect(updated).toHaveLength(1);
+    expect(updated[0]).toMatchObject({ reason: 'config_changed', record: { content: '192.0.2.20' } });
+  });
+
   it('orphaned and deleted carry their reasons', async () => {
     h = await createDnsHarness();
     await h.setSetting('cleanup_orphaned', 'true');

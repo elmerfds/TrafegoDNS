@@ -424,14 +424,6 @@ export class WebhookService {
   }
 
   /**
-   * Verify a webhook signature
-   */
-  static verifySignature(payload: string, signature: string, secret: string): boolean {
-    const expected = createHmac('sha256', secret).update(payload).digest('hex');
-    return signature === expected || signature === `sha256=${expected}`;
-  }
-
-  /**
    * Dispose resources
    */
   async dispose(): Promise<void> {

@@ -1655,10 +1655,23 @@ export class DNSManager {
     // Upsert updated and unchanged records
     // (unchanged records may exist at provider but not in our database - e.g., fresh v2 install)
     for (const record of result.updated) {
+      // What TrafegoDNS last wrote is still in the database (it is updated below): if it already
+      // matches the new record, the provider side was changed (drift); otherwise labels,
+      // settings or an override changed what TrafegoDNS wants (config_changed)
+      const [tracked] = await db
+        .select({ content: dnsRecords.content, ttl: dnsRecords.ttl, proxied: dnsRecords.proxied })
+        .from(dnsRecords)
+        .where(and(eq(dnsRecords.providerId, providerId), eq(dnsRecords.name, record.name), eq(dnsRecords.type, record.type)))
+        .limit(1);
+      const wantedUnchanged =
+        !tracked ||
+        (tracked.content === record.content &&
+          (record.ttl === undefined || tracked.ttl === record.ttl) &&
+          (record.proxied === undefined || (tracked.proxied ?? false) === record.proxied));
       eventBus.publish(EventTypes.DNS_RECORD_UPDATED, {
         record: { type: record.type, name: record.name, content: record.content },
         providerId,
-        reason: 'drift',
+        reason: wantedUnchanged ? 'drift' : 'config_changed',
         source: this.eventSource(record.name),
       });
     }

@@ -126,7 +126,7 @@ interface DNSStats {
  *           stored source when the hostname is no longer seen
  */
 export type RecordEventContext = {
-  reason?: 'created' | 'drift' | 'hostname_gone' | 'orphan_cleanup';
+  reason?: 'created' | 'drift' | 'config_changed' | 'hostname_gone' | 'orphan_cleanup';
   source?: { kind: string; router?: string };
 };
 
