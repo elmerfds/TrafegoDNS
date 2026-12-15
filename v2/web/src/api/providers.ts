@@ -38,6 +38,10 @@ export interface Provider {
   type: ProviderType;
   isDefault: boolean;
   enabled: boolean;
+  /** Public, authoritative DNS (by type unless overridden). */
+  publicDns?: boolean;
+  /** The provider's own setting; null means by type. */
+  publicDnsOverride?: boolean | null;
   settings?: Record<string, unknown>;
   credentials?: Record<string, string>; // Masked credentials returned on getProvider
   features?: ProviderFeatures; // Provider type features (TTL limits, etc.)

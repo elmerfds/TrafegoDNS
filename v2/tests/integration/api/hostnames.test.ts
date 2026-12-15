@@ -93,25 +93,24 @@ describe('POST /hostnames/refresh', () => {
 });
 
 describe('GET /hostnames/:hostname/public', () => {
-  const answering = () => ({
-    setServers: () => {},
-    resolveCname: async () => { throw Object.assign(new Error('nf'), { code: 'ENODATA' }); },
-    resolve4: async () => [{ address: '192.0.2.1', ttl: 60 }],
-    resolve6: async () => { throw Object.assign(new Error('nf'), { code: 'ENODATA' }); },
-    resolveTxt: async () => { throw Object.assign(new Error('nf'), { code: 'ENODATA' }); },
-  });
-
   it('compares public DNS with what TrafegoDNS wants', async () => {
-    const { setResolverFactory } = await import('../../../src/services/PublicDnsCheck.js');
-    setResolverFactory(answering);
+    const { setLookup } = await import('../../../src/services/PublicDnsCheck.js');
+    const calls: string[] = [];
+    setLookup(async (server, name, type) => {
+      calls.push(`${name} ${type}`);
+      return type === 'A'
+        ? { status: 'ok', cname: null, values: [{ data: '192.0.2.1', ttl: 60 }] }
+        : { status: 'nodata', cname: null, values: [] };
+    });
     try {
       expect((await request(ctx.app).get('/api/v1/hostnames/app.example.com/public')).status).toBe(401);
       const res = await request(ctx.app).get('/api/v1/hostnames/app.example.com/public').set(auth());
       expect(res.status).toBe(200);
-      expect(res.body.data).toMatchObject({ hostname: 'app.example.com', verdict: 'matches' });
-      expect(res.body.data.comparisons[0].answered).toEqual(['A 192.0.2.1']);
+      // The trace's provider is unknown to the database, so it is not treated as public DNS
+      expect(res.body.data).toMatchObject({ hostname: 'app.example.com', verdict: 'not_applicable', transport: 'doh' });
+      expect(calls).toEqual([]);
     } finally {
-      setResolverFactory(null);
+      setLookup(null);
     }
   });
 

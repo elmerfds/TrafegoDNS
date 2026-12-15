@@ -473,6 +473,12 @@ function runSchemaMigrationSteps(sqliteDb: Database.Database): void {
   // SQLite doesn't allow modifying CHECK constraints, so we need to recreate the table
   migrateSourceConstraint(sqliteDb);
 
+  // Provider-level public/internal flag for the public DNS check (null: by type)
+  const providerCols = sqliteDb.prepare('PRAGMA table_info(providers)').all() as Array<{ name: string }>;
+  if (providerCols.length > 0 && !providerCols.some((col) => col.name === 'public_dns')) {
+    sqliteDb.exec('ALTER TABLE providers ADD COLUMN public_dns INTEGER');
+  }
+
   // Fix CHECK constraint for audit_logs action column (add new action types)
   migrateAuditLogsActionConstraint(sqliteDb);
 

@@ -1,73 +1,115 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   checkPublicDns,
+  dohLookup,
+  invalidatePublicDns,
   publicResolvers,
-  setResolverFactory,
-  type ResolverLike,
+  setLookup,
+  type Lookup,
+  type QueryType,
 } from '../../../src/services/PublicDnsCheck.js';
+import { providerIsPublic } from '../../../src/services/publicDnsProviders.js';
 import type { HostnameExplanation, ExplainedTarget } from '../../../src/services/HostnameExplainer.js';
 
-type Zone = Record<string, { cname?: string; a?: string[]; aaaa?: string[]; txt?: string[] }>;
+type Entry = { cname?: string; A?: string[]; AAAA?: string[]; TXT?: string[]; fail?: QueryType[] };
+type Zone = Record<string, Entry>;
 
-/** Fake resolver: answers per server from a table; "down" servers time out. */
-function fakeDns(perServer: Record<string, Zone | 'down'>): () => ResolverLike {
-  return () => {
-    let server = '';
-    const zone = (): Zone => {
-      const z = perServer[server];
-      if (z === 'down') throw Object.assign(new Error('timeout'), { code: 'ETIMEOUT' });
-      return z ?? {};
-    };
-    const missing = (): never => {
-      throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' });
-    };
-    return {
-      setServers: (s) => { server = s[0]!; },
-      resolveCname: async (n) => { const e = zone()[n]; return e?.cname ? [e.cname] : missing(); },
-      resolve4: async (n) => { const e = zone()[n]; return e?.a ? e.a.map((address) => ({ address, ttl: 300 })) : missing(); },
-      resolve6: async (n) => { const e = zone()[n]; return e?.aaaa ? e.aaaa.map((address) => ({ address, ttl: 300 })) : missing(); },
-      resolveTxt: async (n) => { const e = zone()[n]; return e?.txt ? e.txt.map((t) => [t]) : missing(); },
-    };
+/** Fake lookup: answers per server from a table; "down" servers fail every query. */
+function fake(perServer: Record<string, Zone | 'down'>, calls?: string[]): Lookup {
+  return async (server, name, type) => {
+    calls?.push(`${server} ${name} ${type}`);
+    const z = perServer[server];
+    if (z === 'down' || z === undefined) return { status: 'error', cname: null, values: [], error: 'timeout' };
+    const e = z[name];
+    if (!e) return { status: 'nxdomain', cname: null, values: [] };
+    if (e.fail?.includes(type)) return { status: 'error', cname: null, values: [], error: 'SERVFAIL' };
+    const cname = e.cname ?? null;
+    const raw = type === 'CNAME' ? (cname ? [cname] : []) : e[type] ?? [];
+    const values = raw.map((data) => ({ data, ttl: 300 }));
+    return { status: values.length > 0 || cname ? 'ok' : 'nodata', cname, values };
   };
 }
 
-function target(fqdn: string, expected: ExplainedTarget['expected'], zone = 'example.com'): ExplainedTarget {
+function target(fqdn: string, expected: ExplainedTarget['expected'], opts: { zone?: string; public?: boolean; name?: string } = {}): ExplainedTarget {
   return {
-    provider: { id: 'p1', name: 'Cloudflare', type: 'cloudflare', zone, enabled: true },
+    provider: { id: opts.name ?? 'cf', name: opts.name ?? 'cloudflare', type: 'cloudflare', zone: opts.zone ?? 'example.com', enabled: true, public: opts.public ?? true },
     fqdn, decision: 'publish', expected, outcome: 'unchanged', state: 'in_sync', record: null,
   };
 }
+const explanation = (hostname: string, targets: ExplainedTarget[]) =>
+  ({ hostname, seen: true, targets, otherRecords: [] }) as unknown as HostnameExplanation;
 
-function explanation(hostname: string, targets: ExplainedTarget[]): HostnameExplanation {
-  return { hostname, seen: true, targets, otherRecords: [] } as unknown as HostnameExplanation;
-}
+const R = ['https://one.example/dns-query', 'https://two.example/resolve'];
+const both = (z: Zone) => ({ [R[0]!]: z, [R[1]!]: z });
+afterEach(() => { setLookup(null); vi.restoreAllMocks(); });
 
-const R = ['1.1.1.1', '8.8.8.8'];
-afterEach(() => setResolverFactory(null));
+describe('providerIsPublic', () => {
+  it('defaults by type and follows the provider setting', () => {
+    expect(providerIsPublic('cloudflare', null)).toBe(true);
+    expect(providerIsPublic('route53', undefined)).toBe(true);
+    expect(providerIsPublic('technitium', null)).toBe(false);
+    expect(providerIsPublic('pihole', null)).toBe(false);
+    expect(providerIsPublic('technitium', true)).toBe(true);
+    expect(providerIsPublic('cloudflare', false)).toBe(false);
+  });
+});
 
 describe('publicResolvers', () => {
-  it('defaults to Cloudflare and Google', () => {
-    expect(publicResolvers(undefined)).toEqual(['1.1.1.1', '8.8.8.8']);
+  it('defaults to DoH at Cloudflare and Google', () => {
+    expect(publicResolvers(undefined, 'doh')).toEqual(['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve']);
+    expect(publicResolvers(undefined, 'udp')).toEqual(['1.1.1.1', '8.8.8.8']);
   });
   it('can be turned off', () => {
-    expect(publicResolvers('off')).toEqual([]);
+    expect(publicResolvers('off', 'doh')).toEqual([]);
   });
-  it('keeps only IP addresses', () => {
-    expect(publicResolvers('9.9.9.9, dns.example.com, 2606:4700:4700::1111')).toEqual(['9.9.9.9', '2606:4700:4700::1111']);
+  it('keeps only entries of the right kind', () => {
+    expect(publicResolvers('https://dns.quad9.net/dns-query, http://x.example/q, 9.9.9.9', 'doh')).toEqual(['https://dns.quad9.net/dns-query']);
+    expect(publicResolvers('9.9.9.9, dns.example.com, 2606:4700:4700::1111', 'udp')).toEqual(['9.9.9.9', '2606:4700:4700::1111']);
   });
 });
 
 describe('checkPublicDns', () => {
   it('reports a match when public DNS answers with the wanted record', async () => {
-    setResolverFactory(fakeDns({ '1.1.1.1': { 'app.example.com': { a: ['203.0.113.10'] } }, '8.8.8.8': { 'app.example.com': { a: ['203.0.113.10'] } } }));
+    setLookup(fake(both({ 'app.example.com': { A: ['203.0.113.10'] } })));
     const r = await checkPublicDns(explanation('app.example.com', [target('app.example.com', { type: 'A', content: '203.0.113.10' })]), R);
     expect(r.verdict).toBe('matches');
     expect(r.comparisons[0]!.answered).toEqual(['A 203.0.113.10']);
   });
 
+  it('split horizon: the usual setup comes out matching, and the internal target is not applicable', async () => {
+    const calls: string[] = [];
+    setLookup(fake(both({ 'grafana.example.com': { cname: 'example.com' } }), calls));
+    const r = await checkPublicDns(explanation('grafana.example.com', [
+      target('grafana.example.com', { type: 'CNAME', content: 'example.com' }),
+      target('grafana.example.com', { type: 'A', content: '192.168.1.10' }, { name: 'lan', public: false }),
+    ]), R);
+    expect(r.verdict).toBe('matches');
+    expect(r.comparisons.find((c) => c.provider.id === 'lan')).toMatchObject({ verdict: 'not_applicable', perResolver: [] });
+    expect(r.comparisons.find((c) => c.provider.id === 'lan')!.reason).toMatch(/is internal DNS/);
+  });
+
+  it('never sends a purely internal name to a public resolver', async () => {
+    const calls: string[] = [];
+    setLookup(fake({}, calls));
+    const r = await checkPublicDns(explanation('nas.home.example.com', [
+      target('nas.home.example.com', { type: 'A', content: '192.168.1.5' }, { name: 'lan', public: false, zone: 'home.example.com' }),
+    ]), R);
+    expect(calls).toEqual([]);
+    expect(r.verdict).toBe('not_applicable');
+    expect(r.resolvers).toEqual([]);
+    expect(r.reason).toMatch(/only to internal DNS \(lan\)/);
+  });
+
+  it('asks nothing for a name with no publish target', async () => {
+    const calls: string[] = [];
+    setLookup(fake({}, calls));
+    const r = await checkPublicDns(explanation('gone.example.com', []), R);
+    expect(calls).toEqual([]);
+    expect(r.verdict).toBe('not_applicable');
+  });
+
   it('marks the part that differs', async () => {
-    const z = { 'photos.example.com': { a: ['203.0.113.24'] } };
-    setResolverFactory(fakeDns({ '1.1.1.1': z, '8.8.8.8': z }));
+    setLookup(fake(both({ 'photos.example.com': { A: ['203.0.113.24'] } })));
     const r = await checkPublicDns(explanation('photos.example.com', [target('photos.example.com', { type: 'CNAME', content: 'home.example.com' })]), R);
     expect(r.verdict).toBe('differs');
     expect(r.comparisons[0]!.differences).toEqual(['type']);
@@ -75,66 +117,98 @@ describe('checkPublicDns', () => {
   });
 
   it('compares a CNAME target ignoring case and the trailing dot', async () => {
-    const z = { 'www.example.com': { cname: 'Home.Example.com.', a: ['203.0.113.5'] } };
-    setResolverFactory(fakeDns({ '1.1.1.1': z, '8.8.8.8': z }));
+    setLookup(fake(both({ 'www.example.com': { cname: 'Home.Example.com.', A: ['203.0.113.5'] } })));
     const r = await checkPublicDns(explanation('www.example.com', [target('www.example.com', { type: 'CNAME', content: 'home.example.com' })]), R);
     expect(r.verdict).toBe('matches');
   });
 
   it('does not compare the content of proxied records', async () => {
-    const z = { 'auth.example.com': { a: ['198.51.100.7'] } };
-    setResolverFactory(fakeDns({ '1.1.1.1': z, '8.8.8.8': z }));
+    setLookup(fake(both({ 'auth.example.com': { A: ['198.51.100.7'] } })));
     const r = await checkPublicDns(explanation('auth.example.com', [target('auth.example.com', { type: 'A', content: '203.0.113.9', proxied: true })]), R);
     expect(r.verdict).toBe('proxied');
   });
 
   it('cannot check a CNAME flattened at the zone apex', async () => {
-    const z = { 'example.com': { a: ['198.51.100.7'] } };
-    setResolverFactory(fakeDns({ '1.1.1.1': z, '8.8.8.8': z }));
+    setLookup(fake(both({ 'example.com': { A: ['198.51.100.7'] } })));
     const r = await checkPublicDns(explanation('example.com', [target('example.com', { type: 'CNAME', content: 'home.example.com' })]), R);
     expect(r.verdict).toBe('cannot_check');
   });
 
-  it('says not found, and that this is fine for internal DNS', async () => {
-    setResolverFactory(fakeDns({}));
-    const r = await checkPublicDns(explanation('grafana.home.example.com', [target('grafana.home.example.com', { type: 'A', content: '192.0.2.8' }, 'home.example.com')]), R);
+  it('says not found when a public provider should have it', async () => {
+    setLookup(fake(both({})));
+    const r = await checkPublicDns(explanation('new.example.com', [target('new.example.com', { type: 'A', content: '203.0.113.3' })]), R);
     expect(r.verdict).toBe('not_found');
-    expect(r.reason).toContain('expected if Cloudflare is not public DNS');
+  });
+
+  it('judges each type on its own: a failing TXT lookup does not hide a good A answer', async () => {
+    setLookup(fake(both({ 'app.example.com': { A: ['203.0.113.10'], fail: ['TXT', 'AAAA'] } })));
+    const r = await checkPublicDns(explanation('app.example.com', [target('app.example.com', { type: 'A', content: '203.0.113.10' })]), R);
+    expect(r.verdict).toBe('matches');
   });
 
   it('reports mixed when resolvers disagree', async () => {
-    setResolverFactory(fakeDns({ '1.1.1.1': { 'new.example.com': { a: ['203.0.113.1'] } }, '8.8.8.8': {} }));
+    setLookup(fake({ [R[0]!]: { 'new.example.com': { A: ['203.0.113.1'] } }, [R[1]!]: {} }));
     const r = await checkPublicDns(explanation('new.example.com', [target('new.example.com', { type: 'A', content: '203.0.113.1' })]), R);
     expect(r.verdict).toBe('mixed');
+    expect(r.comparisons[0]!.perResolver.map((p) => p.verdict)).toEqual(['matches', 'not_found']);
   });
 
   it('ignores a resolver that is down when another answers', async () => {
-    setResolverFactory(fakeDns({ '1.1.1.1': 'down', '8.8.8.8': { 'app.example.com': { a: ['203.0.113.10'] } } }));
+    setLookup(fake({ [R[0]!]: 'down', [R[1]!]: { 'app.example.com': { A: ['203.0.113.10'] } } }));
     const r = await checkPublicDns(explanation('app.example.com', [target('app.example.com', { type: 'A', content: '203.0.113.10' })]), R);
     expect(r.verdict).toBe('matches');
-    expect(r.resolvers.find((a) => a.resolver === '1.1.1.1')!.status).toBe('error');
   });
 
   it('reports unknown when every resolver is down', async () => {
-    setResolverFactory(fakeDns({ '1.1.1.1': 'down', '8.8.8.8': 'down' }));
+    setLookup(fake({ [R[0]!]: 'down', [R[1]!]: 'down' }));
     const r = await checkPublicDns(explanation('app.example.com', [target('app.example.com', { type: 'A', content: '203.0.113.10' })]), R);
     expect(r.verdict).toBe('unknown');
   });
 
   it('checks TXT content', async () => {
-    const z = { '_v.example.com': { txt: ['v=spf1 -all'] } };
-    setResolverFactory(fakeDns({ '1.1.1.1': z, '8.8.8.8': z }));
+    setLookup(fake(both({ '_v.example.com': { TXT: ['v=spf1 -all'] } })));
     const r = await checkPublicDns(explanation('_v.example.com', [target('_v.example.com', { type: 'TXT', content: 'v=spf1 -all' })]), R);
     expect(r.verdict).toBe('matches');
   });
 
-  it('caches a result briefly', async () => {
-    let calls = 0;
-    const base = fakeDns({ '1.1.1.1': { 'c.example.com': { a: ['203.0.113.2'] } } });
-    setResolverFactory(() => { calls++; return base(); });
+  it('caches, shares one lookup between concurrent requests, and forgets a name when its records change', async () => {
+    const calls: string[] = [];
+    setLookup(fake({ [R[0]!]: { 'c.example.com': { A: ['203.0.113.2'] } } }, calls));
     const e = explanation('c.example.com', [target('c.example.com', { type: 'A', content: '203.0.113.2' })]);
-    await checkPublicDns(e, ['1.1.1.1']);
-    await checkPublicDns(e, ['1.1.1.1']);
-    expect(calls).toBe(1);
+    await Promise.all([checkPublicDns(e, [R[0]!]), checkPublicDns(e, [R[0]!])]);
+    expect(calls).toHaveLength(1);
+    await checkPublicDns(e, [R[0]!]);
+    expect(calls).toHaveLength(1);
+    invalidatePublicDns('C.example.com.');
+    await checkPublicDns(e, [R[0]!]);
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe('dohLookup', () => {
+  const respond = (body: unknown, ok = true) =>
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok, status: ok ? 200 : 502, json: async () => body } as Response);
+
+  it('asks with the dns-json format and reads a CNAME chain', async () => {
+    const spy = respond({ Status: 0, Answer: [
+      { name: 'www.example.com.', type: 5, TTL: 300, data: 'home.example.com.' },
+      { name: 'home.example.com.', type: 1, TTL: 300, data: '203.0.113.5' },
+    ] });
+    const a = await dohLookup('https://cloudflare-dns.com/dns-query', 'www.example.com', 'A');
+    expect(a).toEqual({ status: 'ok', cname: 'home.example.com', values: [{ data: '203.0.113.5', ttl: 300 }] });
+    const [url, init] = spy.mock.calls[0]! as [URL, RequestInit];
+    expect(String(url)).toBe('https://cloudflare-dns.com/dns-query?name=www.example.com&type=A');
+    expect((init.headers as Record<string, string>).accept).toBe('application/dns-json');
+  });
+
+  it('maps NXDOMAIN, SERVFAIL, HTTP errors and quoted TXT', async () => {
+    respond({ Status: 3 });
+    expect((await dohLookup('https://x.example/q', 'n.example.com', 'A')).status).toBe('nxdomain');
+    respond({ Status: 2 });
+    expect((await dohLookup('https://x.example/q', 'n.example.com', 'A')).status).toBe('error');
+    respond({}, false);
+    expect((await dohLookup('https://x.example/q', 'n.example.com', 'A')).status).toBe('error');
+    respond({ Status: 0, Answer: [{ name: 't.example.com', type: 16, TTL: 60, data: '"v=spf1 " "-all"' }] });
+    expect((await dohLookup('https://x.example/q', 't.example.com', 'TXT')).values).toEqual([{ data: 'v=spf1 -all', ttl: 60 }]);
   });
 });

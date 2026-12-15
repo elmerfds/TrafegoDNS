@@ -26,6 +26,9 @@ export const providers = sqliteTable('providers', {
   credentials: text('credentials').notNull(), // Encrypted JSON
   settings: text('settings').notNull().default('{}'), // JSON
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  // Whether this provider is public, authoritative DNS (checked against public resolvers).
+  // null: decided by type (cloudflare, digitalocean, route53 public; the rest internal).
+  publicDns: integer('public_dns', { mode: 'boolean' }),
   ...timestamps,
 });
 

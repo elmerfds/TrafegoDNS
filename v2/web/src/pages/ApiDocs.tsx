@@ -173,7 +173,7 @@ const apiGroups: EndpointGroup[] = [
     basePath: '/api/v1/hostnames',
     endpoints: [
       { method: 'GET', path: '/', description: 'Explain every hostname from the last sync, plus names with records on file it did not account for. Filters: decision (comma-separated), search, warnings=true', auth: 'required', permission: 'read' },
-      { method: 'GET', path: '/:hostname/public', description: 'What public DNS answers for a known hostname, compared with the records TrafegoDNS wants: verdict (matches, differs, not_found, proxied, cannot_check, mixed, unknown), the differing fields and a plain reason. Resolvers from PUBLIC_DNS_RESOLVERS; cached 30 seconds', auth: 'required', permission: 'read' },
+      { method: 'GET', path: '/:hostname/public', description: 'What public DNS answers for a known hostname, compared with the records TrafegoDNS wants: only targets at public providers (internal ones are not_applicable, and internal-only names are never sent out); verdict (matches, differs, not_found, proxied, cannot_check, mixed, unknown, not_applicable), the differing fields and a plain reason. DNS over HTTPS by default (PUBLIC_DNS_TRANSPORT, PUBLIC_DNS_RESOLVERS); cached 30 seconds', auth: 'required', permission: 'read' },
       { method: 'GET', path: '/:hostname/explain', description: 'Explain one hostname: decision and reason, routing, per-provider targets with expected vs on-file record, policy (excluded, preserved, override), orphan and cleanup timing, warnings', auth: 'required', permission: 'read' },
       { method: 'POST', path: '/refresh', description: 'Poll Traefik now and wait for the resulting sync, so explain and list are current', auth: 'required', permission: 'write' },
     ],

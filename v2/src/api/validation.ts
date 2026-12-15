@@ -217,6 +217,8 @@ export const createProviderSchema = z.object({
   settings: z.record(z.string(), z.unknown()).optional(),
   isDefault: z.boolean().default(false),
   enabled: z.boolean().default(true),
+  /** Public, authoritative DNS? null or absent: by type. */
+  publicDns: z.boolean().nullable().optional(),
 });
 
 export const updateProviderSchema = z.object({
@@ -225,6 +227,7 @@ export const updateProviderSchema = z.object({
   settings: z.record(z.string(), z.unknown()).optional(),
   isDefault: z.boolean().optional(),
   enabled: z.boolean().optional(),
+  publicDns: z.boolean().nullable().optional(),
 }).refine(
   (data) => Object.keys(data).length > 0,
   { message: 'At least one field must be provided' }
