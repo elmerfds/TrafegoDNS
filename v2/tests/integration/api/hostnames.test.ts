@@ -31,6 +31,7 @@ beforeAll(async () => {
     getAllProviders: () => new Map(),
     whenIdle: async () => { await new Promise((r) => setTimeout(r, 10)); },
   });
+  container.registerInstance(ServiceTokens.DIRECT_MONITOR, { forcePoll: async () => { polls++; } });
   container.registerInstance(ServiceTokens.TRAEFIK_MONITOR, {
     forcePoll: async () => {
       polls++;
@@ -86,7 +87,7 @@ describe('POST /hostnames/refresh', () => {
     expect((await request(ctx.app).post('/api/v1/hostnames/refresh')).status).toBe(401);
     const res = await request(ctx.app).post('/api/v1/hostnames/refresh').set(auth());
     expect(res.status).toBe(200);
-    expect(polls).toBe(1);
+    expect(polls).toBe(2); // every registered monitor
     expect(res.body.data).toEqual({ lastSyncAt: '2026-01-02T00:00:00.000Z', refreshed: true });
   });
 });

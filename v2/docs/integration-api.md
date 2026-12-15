@@ -112,8 +112,8 @@ Query: `decision` (comma-separated decisions), `search` (substring of the hostna
 
 ### `POST /hostnames/refresh`
 
-Permission: `write`. Polls Traefik (or Docker, in direct mode) now and waits until the sync it
-triggers has finished, so the next explain or list call reflects the current routers. Returns
+Permission: `write`. Polls every running monitor (Traefik, and Docker in direct mode) now and
+waits until the syncs they trigger have finished, so the next explain or list call reflects the current routers. Returns
 503 if no monitor is running.
 
 ```jsonc

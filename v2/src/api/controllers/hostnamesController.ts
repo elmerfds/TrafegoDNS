@@ -79,12 +79,14 @@ interface Pollable {
 export const refreshHostnames = asyncHandler(async (_req: Request, res: Response) => {
   const manager = dnsManager();
   const before = manager.getLastSyncTrace()?.syncedAt ?? null;
-  const token = [ServiceTokens.TRAEFIK_MONITOR, ServiceTokens.DIRECT_MONITOR].find((t) => container.has(t));
-  if (!token) {
+  const tokens = [ServiceTokens.TRAEFIK_MONITOR, ServiceTokens.DIRECT_MONITOR].filter((t) => container.has(t));
+  if (tokens.length === 0) {
     throw new ApiError(503, 'No Traefik or Docker monitor is running, so there is nothing to poll', 'NO_MONITOR');
   }
-  const monitor = container.resolveSync<Pollable>(token);
-  await monitor.forcePoll();
+  // Poll every registered monitor; each publishes its own sync
+  for (const token of tokens) {
+    await container.resolveSync<Pollable>(token).forcePoll();
+  }
   await manager.whenIdle();
   const after = manager.getLastSyncTrace()?.syncedAt ?? null;
   res.json({
