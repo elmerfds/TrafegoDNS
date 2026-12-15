@@ -58,13 +58,17 @@ describe('record events', () => {
     expect(deleted[0]).toMatchObject({ providerId: 'p1', reason: 'orphan_cleanup' });
   });
 
-  it('sync completed is published per provider with counts', async () => {
+  it('sync completed is published per provider with counts, only when something changed', async () => {
     h = await createDnsHarness({ providers: [{ id: 'p1' }, { id: 'p2' }] });
     const done = capture(EventTypes.DNS_SYNC_COMPLETED);
     await h.sync(['a.example.com', 'b.example.com']);
     await settle();
     expect(done.map((d) => d.providerId).sort()).toEqual(['p1', 'p2']);
     expect(done[0]).toMatchObject({ recordsProcessed: 2, recordsCreated: 2, recordsUpdated: 0, errors: [] });
+    done.length = 0;
+    await h.sync(['a.example.com', 'b.example.com']);
+    await settle();
+    expect(done).toEqual([]); // nothing changed: no event
   });
 });
 

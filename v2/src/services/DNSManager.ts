@@ -986,14 +986,17 @@ export class DNSManager {
         // Track records in database
         await this.trackRecords(result, providerId);
 
-        eventBus.publish(EventTypes.DNS_SYNC_COMPLETED, {
-          providerId,
-          recordsProcessed: group.records.length,
-          recordsCreated: result.created.length,
-          recordsUpdated: result.updated.length,
-          recordsDeleted: 0,
-          errors: result.errors.map((e) => `${e.record.name} (${e.record.type}): ${e.error}`),
-        });
+        // Only when something changed or failed: polls run every minute
+        if (result.created.length + result.updated.length + result.errors.length > 0) {
+          eventBus.publish(EventTypes.DNS_SYNC_COMPLETED, {
+            providerId,
+            recordsProcessed: group.records.length,
+            recordsCreated: result.created.length,
+            recordsUpdated: result.updated.length,
+            recordsDeleted: 0,
+            errors: result.errors.map((e) => `${e.record.name} (${e.record.type}): ${e.error}`),
+          });
+        }
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         const errorStack = error instanceof Error ? error.stack : undefined;
