@@ -473,10 +473,23 @@ function runSchemaMigrationSteps(sqliteDb: Database.Database): void {
   // SQLite doesn't allow modifying CHECK constraints, so we need to recreate the table
   migrateSourceConstraint(sqliteDb);
 
-  // Provider-level public/internal flag for the public DNS check (null: by type)
-  const providerCols = sqliteDb.prepare('PRAGMA table_info(providers)').all() as Array<{ name: string }>;
-  if (providerCols.length > 0 && !providerCols.some((col) => col.name === 'public_dns')) {
-    sqliteDb.exec('ALTER TABLE providers ADD COLUMN public_dns INTEGER');
+  // Pending removal of records a provider rule forbids (after the table rebuild above)
+  const recordCols = sqliteDb.prepare('PRAGMA table_info(dns_records)').all() as Array<{ name: string }>;
+  const ingressCols = sqliteDb.prepare('PRAGMA table_info(tunnel_ingress_rules)').all() as Array<{ name: string }>;
+  if (ingressCols.length > 0 && !ingressCols.some((col) => col.name === 'forbidden_at')) {
+    sqliteDb.exec('ALTER TABLE tunnel_ingress_rules ADD COLUMN forbidden_at INTEGER');
+    sqliteDb.exec('ALTER TABLE tunnel_ingress_rules ADD COLUMN forbidden_by TEXT');
+  }
+  if (ingressCols.length > 0 && !ingressCols.some((col) => col.name === 'forbidden_key')) {
+    sqliteDb.exec('ALTER TABLE tunnel_ingress_rules ADD COLUMN forbidden_key TEXT');
+  }
+  if (!recordCols.some((col) => col.name === 'forbidden_at')) {
+    logger.info('Adding forbidden_at and forbidden_by columns to dns_records table');
+    sqliteDb.exec('ALTER TABLE dns_records ADD COLUMN forbidden_at INTEGER');
+    sqliteDb.exec('ALTER TABLE dns_records ADD COLUMN forbidden_by TEXT');
+  }
+  if (!recordCols.some((col) => col.name === 'forbidden_key')) {
+    sqliteDb.exec('ALTER TABLE dns_records ADD COLUMN forbidden_key TEXT');
   }
 
   // Fix CHECK constraint for audit_logs action column (add new action types)
@@ -484,6 +497,13 @@ function runSchemaMigrationSteps(sqliteDb: Database.Database): void {
 
   // Add new provider types (adguard, pihole) to providers table CHECK constraint
   migrateProviderTypeConstraint(sqliteDb);
+
+  // Provider-level public/internal flag for the public DNS check (null: by type).
+  // After the providers table rebuild above, which copies a fixed column list.
+  const providerCols = sqliteDb.prepare('PRAGMA table_info(providers)').all() as Array<{ name: string }>;
+  if (providerCols.length > 0 && !providerCols.some((col) => col.name === 'public_dns')) {
+    sqliteDb.exec('ALTER TABLE providers ADD COLUMN public_dns INTEGER');
+  }
 
   // Add token column to tunnels table if it doesn't exist
   try {

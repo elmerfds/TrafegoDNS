@@ -17,6 +17,8 @@ export interface ProviderRule {
   pattern: string;
   onlyTo: string[] | null;
   excludeFrom: string[] | null;
+  /** The stored provider list could not be read: treated as onlyTo [] (publish nowhere), never as a reason to delete. */
+  invalid?: boolean;
 }
 
 export interface ProviderPolicy {

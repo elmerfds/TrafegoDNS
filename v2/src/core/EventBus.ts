@@ -122,12 +122,18 @@ interface DNSStats {
  * Why a record event happened and where its hostname came from (webhook payload fields).
  *  reason:  created | drift (the record differed from what TrafegoDNS expects and was updated)
  *           | hostname_gone (marked orphaned) | orphan_cleanup (deleted after the grace period)
+ *           | forbidden_by_rule (a provider rule forbids the provider: pending removal on orphaned,
+ *             removed on deleted; pattern names the rule)
  *  source:  traefik (a router), container (a container label, direct mode), or the record's
  *           stored source when the hostname is no longer seen
  */
 export type RecordEventContext = {
-  reason?: 'created' | 'drift' | 'config_changed' | 'hostname_gone' | 'orphan_cleanup';
+  reason?: 'created' | 'drift' | 'config_changed' | 'hostname_gone' | 'orphan_cleanup' | 'forbidden_by_rule';
   source?: { kind: string; router?: string };
+  /** The rule pattern, when reason is forbidden_by_rule. */
+  pattern?: string;
+  /** When the pending removal happens, when reason is forbidden_by_rule on orphaned. */
+  removeAt?: string;
 };
 
 /** A hostname's decision changed between two syncs. previous/decision may be not_seen. */

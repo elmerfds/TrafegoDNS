@@ -23,13 +23,13 @@ function failClosedLists(
   pattern: string,
   onlyTo: string[] | null,
   excludeFrom: string[] | null
-): { onlyTo: string[] | null; excludeFrom: string[] | null } {
+): { onlyTo: string[] | null; excludeFrom: string[] | null; invalid?: true } {
   if (!isInvalid(onlyTo) && !isInvalid(excludeFrom)) return { onlyTo, excludeFrom };
   if (!warned.has(pattern)) {
     warned.add(pattern);
     logger.warn({ pattern }, 'Exclusion entry has an unreadable provider list; matching names are published nowhere until it is saved again');
   }
-  return { onlyTo: [], excludeFrom: null };
+  return { onlyTo: [], excludeFrom: null, invalid: true };
 }
 
 export interface ExclusionRule {
@@ -40,6 +40,8 @@ export interface ExclusionRule {
   onlyTo: string[] | null;
   /** Never publish matching names to these provider ids. null: not a provider rule. */
   excludeFrom: string[] | null;
+  /** The stored provider list could not be read (publishes nowhere until saved again). */
+  invalid?: true;
   note: string | null;
   createdBy: string | null;
   /** list: editable through the API. env: from EXCLUDED_HOSTNAMES, read-only. */
@@ -81,7 +83,7 @@ export async function loadExclusionPolicy(): Promise<{ globalPatterns: string[];
     globalPatterns: rules.filter((r) => !r.onlyTo && !r.excludeFrom).map((r) => r.pattern),
     providerRules: rules
       .filter((r) => r.onlyTo || r.excludeFrom)
-      .map((r) => ({ pattern: r.pattern, onlyTo: r.onlyTo, excludeFrom: r.excludeFrom })),
+      .map((r) => ({ pattern: r.pattern, onlyTo: r.onlyTo, excludeFrom: r.excludeFrom, ...(r.invalid ? { invalid: true } : {}) })),
   };
 }
 

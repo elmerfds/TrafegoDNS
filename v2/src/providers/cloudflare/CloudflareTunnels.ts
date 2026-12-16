@@ -332,7 +332,7 @@ export class CloudflareTunnels {
   /**
    * Remove an ingress rule from a tunnel
    */
-  async removeIngressRule(tunnelId: string, hostname: string): Promise<void> {
+  async removeIngressRule(tunnelId: string, hostname: string, match?: { path?: string | null; service?: string }): Promise<void> {
     this.logger.info({ tunnelId, hostname }, 'Removing ingress rule');
 
     try {
@@ -341,7 +341,13 @@ export class CloudflareTunnels {
       const ingress = currentConfig?.ingress ?? [];
 
       // Remove the rule
-      const newIngress = ingress.filter((r) => r.hostname !== hostname);
+      // With match, only the entry for that exact route (path and service) goes
+      const host = hostname.toLowerCase();
+      const isTarget = (r: TunnelIngressRule): boolean =>
+        r.hostname?.toLowerCase() === host &&
+        (!match ||
+          ((r.path ?? null) === (match.path ?? null) && (match.service === undefined || r.service === match.service)));
+      const newIngress = ingress.filter((r) => !isTarget(r));
 
       if (newIngress.length === ingress.length) {
         this.logger.warn({ tunnelId, hostname }, 'Ingress rule not found');
@@ -476,7 +482,7 @@ export class CloudflareTunnels {
    * Remove CNAME record pointing to a tunnel
    * Only removes records whose content ends with .cfargotunnel.com
    */
-  async removeTunnelCNAME(hostname: string): Promise<void> {
+  async removeTunnelCNAME(hostname: string, tunnelId?: string): Promise<void> {
     if (!this.zoneId) {
       this.logger.warn({ hostname }, 'Zone ID not available, skipping CNAME removal');
       return;
@@ -491,7 +497,9 @@ export class CloudflareTunnels {
 
       if (existingRecords.result && existingRecords.result.length > 0) {
         for (const record of existingRecords.result) {
-          if (record.id && record.content?.endsWith('.cfargotunnel.com')) {
+          // With tunnelId, only the CNAME pointing at that tunnel
+          const ours = tunnelId ? record.content === `${tunnelId}.cfargotunnel.com` : record.content?.endsWith('.cfargotunnel.com');
+          if (record.id && ours) {
             await this.client.dns.records.delete(record.id, { zone_id: this.zoneId });
             this.logger.info({ hostname, recordId: record.id }, 'Tunnel CNAME removed');
           }

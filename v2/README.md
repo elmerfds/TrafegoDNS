@@ -196,6 +196,8 @@ npm start
 | `POLL_INTERVAL` | Monitor poll interval (ms) | `60000` |
 | `CLEANUP_ORPHANED` | Enable orphan cleanup | `false` |
 | `CLEANUP_GRACE_PERIOD` | Grace period (minutes) | `15` |
+| `REMOVE_FORBIDDEN_RECORDS` | Remove records TrafegoDNS created at a provider a rule now forbids, after the grace period. Off: they stay live | `false` |
+| `REMOVE_FORBIDDEN_MAX_PER_SYNC` | Safety cap on those removals per sync; above it none are removed and a warning is sent. `0`: max(5, 10% of managed records) | `0` |
 | `PUBLIC_DNS_RESOLVERS` | Public resolvers the "what the internet sees" check asks, comma separated: `https://` DoH URLs, or IP addresses with `PUBLIC_DNS_TRANSPORT=udp`. `off` turns the check off. Only names published to a public provider are ever sent | Cloudflare and Google over HTTPS |
 | `PUBLIC_DNS_TRANSPORT` | `doh` (DNS over HTTPS, cannot be intercepted by a local resolver) or `udp` | `doh` |
 

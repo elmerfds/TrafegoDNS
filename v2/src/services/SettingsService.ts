@@ -173,6 +173,28 @@ export const SETTINGS_SCHEMA: SettingDefinition[] = [
     restartRequired: false,
     envVar: 'CLEANUP_GRACE_PERIOD',
   },
+  {
+    key: 'remove_forbidden_records',
+    label: 'Remove Records a Rule Forbids',
+    description:
+      'When a provider rule forbids a provider for a name, remove the record TrafegoDNS created there after the grace period. Off: the record stays live.',
+    type: 'boolean',
+    default: false,
+    category: 'cleanup',
+    restartRequired: false,
+    envVar: 'REMOVE_FORBIDDEN_RECORDS',
+  },
+  {
+    key: 'remove_forbidden_max_per_sync',
+    label: 'Most Forbidden Records Removed per Sync',
+    description:
+      'Safety cap for removing records a rule forbids. When more are due in one sync, none are removed and a warning is sent. 0: max(5, 10% of managed records).',
+    type: 'number',
+    default: 0,
+    category: 'cleanup',
+    restartRequired: false,
+    envVar: 'REMOVE_FORBIDDEN_MAX_PER_SYNC',
+  },
 
   // Traefik settings
   {
