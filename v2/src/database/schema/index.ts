@@ -56,6 +56,11 @@ export const dnsRecords = sqliteTable('dns_records', {
   //  released - explicitly unclaimed by a user: never re-claimed or modified by auto-sync
   ownership: text('ownership', { enum: ['created', 'adopted', 'released'] }),
   orphanedAt: integer('orphaned_at', { mode: 'timestamp' }),
+  // Set while a provider rule forbids this record's provider and remove_forbidden_records is on:
+  // when it was first seen as forbidden, and the rule pattern that forbids it
+  forbiddenAt: integer('forbidden_at', { mode: 'timestamp' }),
+  forbiddenBy: text('forbidden_by'),
+  forbiddenKey: text('forbidden_key'), // changes when the rule is edited, restarting the grace period
   lastSyncedAt: integer('last_synced_at', { mode: 'timestamp' }),
   ...timestamps,
 });
@@ -89,6 +94,10 @@ export const tunnelIngressRules = sqliteTable('tunnel_ingress_rules', {
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   source: text('source', { enum: ['auto', 'api'] }).notNull().default('api'),
   orphanedAt: integer('orphaned_at', { mode: 'timestamp' }),
+  // Pending removal because a provider rule forbids the tunnel's provider (remove_forbidden_records on)
+  forbiddenAt: integer('forbidden_at', { mode: 'timestamp' }),
+  forbiddenBy: text('forbidden_by'),
+  forbiddenKey: text('forbidden_key'),
   ...timestamps,
 });
 

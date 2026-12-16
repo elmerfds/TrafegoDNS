@@ -4,7 +4,9 @@
  * knows (records at each provider, preserved hostnames, overrides, orphan state).
  */
 import { getDatabase } from '../database/connection.js';
-import { dnsRecords, hostnameOverrides, preservedHostnames, providers } from '../database/schema/index.js';
+import { auditLogs, dnsRecords, hostnameOverrides, preservedHostnames, providers, tunnelIngressRules } from '../database/schema/index.js';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { REMOVE_FORBIDDEN_SETTING, invalidRulesFor, publishedElsewhere, removableWhenForbidden } from './forbiddenRemoval.js';
 import type { DNSRecord as DbRecord } from '../database/schema/index.js';
 import { getSettingsService } from './SettingsService.js';
 import { findExclusionMatch, normalizeHostname } from '../utils/hostnameExclusion.js';
@@ -49,6 +51,15 @@ export interface ExplainedRecord {
     actAt: string | null;
     /** delete: TrafegoDNS created it. release: it pre-dated TrafegoDNS, so it is handed back, not deleted. */
     action: 'delete' | 'release';
+  } | null;
+  /** Set while removal is pending because a provider rule forbids this provider (remove_forbidden_records on). */
+  removal: {
+    pattern: string;
+    since: string;
+    /** since + the cleanup grace period. */
+    removeAt: string;
+    /** Set while the record is kept because the name has no record yet at a provider the rules allow (it is never removed while that holds). */
+    keptBecause: string | null;
   } | null;
 }
 
@@ -99,7 +110,12 @@ export interface HostnameExplanation {
     preservedBy: string | null;
     override: { id: string; hostname: string } | null;
   };
-  cleanup: { enabled: boolean; gracePeriodMinutes: number };
+  /** removeForbidden: remove_forbidden_records is on (records a rule forbids are removed after the grace period). */
+  cleanup: { enabled: boolean; gracePeriodMinutes: number; removeForbidden: boolean };
+  /** Tunnel routes for this name whose removal is pending because a rule forbids the tunnel's provider. */
+  tunnelRemoval: Array<{ hostname: string; pattern: string; since: string; removeAt: string }>;
+  /** Records TrafegoDNS removed for this name because a provider rule forbade their provider (latest per provider). */
+  removedByRule: Array<{ provider: ExplainedProvider; fqdn: string; type: string; pattern: string; removedAt: string; message: string }>;
   /** Things worth a human's attention, in plain sentences. */
   warnings: string[];
 }
@@ -114,6 +130,10 @@ interface Context {
   overrides: Array<{ id: string; hostname: string; enabled: boolean }>;
   cleanupEnabled: boolean;
   gracePeriodMinutes: number;
+  removeForbidden: boolean;
+  loaded: Set<string>;
+  tunnelPending: Array<{ hostname: string; pattern: string; at: Date }>;
+  removals: Array<{ name: string; type: string; providerId: string; pattern: string; at: Date }>;
 }
 
 interface ProviderView {
@@ -194,13 +214,40 @@ async function loadContext(trace: SyncTrace | null, liveProviders: Map<string, P
     });
   }
 
-  const [records, preserved, overrides] = await Promise.all([
+  const [records, preserved, overrides, removalRows, tunnelPendingRows] = await Promise.all([
     db.select().from(dnsRecords),
     db.select({ hostname: preservedHostnames.hostname }).from(preservedHostnames),
     db
       .select({ id: hostnameOverrides.id, hostname: hostnameOverrides.hostname, enabled: hostnameOverrides.enabled })
       .from(hostnameOverrides),
+    db
+      .select({ details: auditLogs.details, createdAt: auditLogs.createdAt })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, 'delete'),
+          eq(auditLogs.resourceType, 'dnsRecord'),
+          sql`json_extract(${auditLogs.details}, '$.reason') = 'forbidden_by_rule'`
+        )
+      )
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1000),
+    db
+      .select({ hostname: tunnelIngressRules.hostname, pattern: tunnelIngressRules.forbiddenBy, at: tunnelIngressRules.forbiddenAt })
+      .from(tunnelIngressRules)
+      .where(isNotNull(tunnelIngressRules.forbiddenAt)),
   ]);
+  const removals: Context['removals'] = [];
+  for (const row of removalRows) {
+    try {
+      const d = JSON.parse(row.details ?? '{}') as { name?: string; type?: string; providerId?: string; pattern?: string };
+      if (d.name && d.providerId) {
+        removals.push({ name: d.name.toLowerCase(), type: d.type ?? '', providerId: d.providerId, pattern: d.pattern ?? '', at: new Date(row.createdAt) });
+      }
+    } catch {
+      // ignore malformed audit rows
+    }
+  }
 
   return {
     trace,
@@ -211,6 +258,10 @@ async function loadContext(trace: SyncTrace | null, liveProviders: Map<string, P
     overrides: overrides.map((o) => ({ ...o, hostname: o.hostname.toLowerCase() })),
     cleanupEnabled: settings.get<boolean>('cleanup_orphaned') === true,
     gracePeriodMinutes: settings.get<number>('cleanup_grace_period') ?? 0,
+    removeForbidden: settings.get<boolean>(REMOVE_FORBIDDEN_SETTING) === true,
+    loaded: new Set(liveProviders.keys()),
+    tunnelPending: tunnelPendingRows.map((r) => ({ hostname: r.hostname.toLowerCase(), pattern: r.pattern ?? '', at: new Date(r.at!) })),
+    removals,
   };
 }
 
@@ -241,6 +292,15 @@ function explainRecord(r: DbRecord, ctx: Context): ExplainedRecord {
     ownership: r.ownership ?? null,
     lastSyncedAt: r.lastSyncedAt ? new Date(r.lastSyncedAt).toISOString() : null,
     orphan,
+    removal:
+      r.forbiddenAt && r.forbiddenBy
+        ? {
+            pattern: r.forbiddenBy,
+            since: new Date(r.forbiddenAt).toISOString(),
+            removeAt: new Date(new Date(r.forbiddenAt).getTime() + ctx.gracePeriodMinutes * 60_000).toISOString(),
+            keptBecause: keptBecause(r, ctx),
+          }
+        : null,
   };
 }
 
@@ -321,16 +381,12 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
     (rulePolicy.onlyTo !== null && !rulePolicy.onlyTo.providerIds.has(providerId)) || rulePolicy.excludedFrom.has(providerId);
   for (const t of targets) {
     if (t.decision === 'not_allowed' && t.record) {
-      warnings.push(
-        `A provider rule forbids ${t.provider.name ?? t.provider.id} for this name, but a record still exists there. TrafegoDNS will not remove it; delete it at the provider if it should go.`
-      );
+      warnings.push(forbiddenWarning(t.provider, t.record, ctx));
     }
   }
   for (const r of otherRecords) {
     if (forbidden(r.provider.id) || [...names].some((n) => ruleForbidding(n, r.provider.id, ctx.providerRules) !== undefined)) {
-      warnings.push(
-        `A provider rule forbids ${r.provider.name ?? r.provider.id} for this name, but a record still exists there. TrafegoDNS will not remove it; delete it at the provider if it should go.`
-      );
+      warnings.push(forbiddenWarning(r.provider, r, ctx));
     }
   }
   if (rulePolicy.onlyTo) {
@@ -340,6 +396,22 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
         warnings.push(`${p.name ?? id} is the only provider allowed for this name and is ${!p.enabled ? 'disabled' : 'not loaded'}, so TrafegoDNS writes no record for it.`);
       }
     }
+  }
+  for (const p of new Set([...names].flatMap((n) => invalidRulesFor(n, ctx.providerRules)))) {
+    warnings.push(
+      `The rule ${p} could not be read (its provider list is damaged), so matching names are published nowhere until it is saved again. It never causes a record to be removed.`
+    );
+  }
+  const tunnelRemoval = ctx.tunnelPending
+    .filter((t) => names.has(t.hostname))
+    .map((t) => ({
+      hostname: t.hostname,
+      pattern: t.pattern,
+      since: t.at.toISOString(),
+      removeAt: new Date(t.at.getTime() + ctx.gracePeriodMinutes * 60_000).toISOString(),
+    }));
+  for (const t of tunnelRemoval) {
+    warnings.push(`A provider rule (${t.pattern}) forbids the tunnel's provider for this name. TrafegoDNS will remove its tunnel route and CNAME at ${t.removeAt}, if the name is published at a provider the rules allow by then.`);
   }
   const preservedBy = matchPattern(name, ctx.preserved);
   const overrideRow =
@@ -366,12 +438,17 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
     reason = trace.reason;
     if (decision === 'no_allowed_provider') {
       // Records from before the rule are left alone, so the name may still resolve
-      const still = [
-        ...targets.filter((t) => t.record).map((t) => t.provider.name ?? t.provider.id),
-        ...otherRecords.map((r) => r.provider.name ?? r.provider.id),
+      const left = [
+        ...targets.filter((t) => t.record).map((t) => ({ where: t.provider.name ?? t.provider.id, removal: t.record!.removal })),
+        ...otherRecords.map((r) => ({ where: r.provider.name ?? r.provider.id, removal: r.removal })),
       ];
-      if (still.length > 0) {
-        reason += ` A record written before the rule still exists at ${[...new Set(still)].join(', ')} and is left as it is, so the name still resolves there.`;
+      const kept = [...new Set(left.filter((x) => !x.removal).map((x) => x.where))];
+      const going = [...new Set(left.filter((x) => x.removal).map((x) => x.where))];
+      if (kept.length > 0) {
+        reason += ` A record written before the rule still exists at ${kept.join(', ')} and is left as it is, so the name still resolves there.`;
+      }
+      if (going.length > 0) {
+        reason += ` A record written before the rule still exists at ${going.join(', ')} and will be removed after the grace period.`;
       }
     }
   } else {
@@ -404,7 +481,60 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
       preservedBy,
       override: overrideRow ? { id: overrideRow.id, hostname: overrideRow.hostname } : null,
     },
-    cleanup: { enabled: ctx.cleanupEnabled, gracePeriodMinutes: ctx.gracePeriodMinutes },
+    cleanup: { enabled: ctx.cleanupEnabled, gracePeriodMinutes: ctx.gracePeriodMinutes, removeForbidden: ctx.removeForbidden },
+    tunnelRemoval,
+    removedByRule: removedByRule(names, ctx),
     warnings,
   };
+}
+
+/** The warning for a record that still exists at a provider a rule forbids. */
+function forbiddenWarning(provider: ExplainedProvider, r: ExplainedRecord, ctx: Context): string {
+  const where = provider.name ?? provider.id;
+  if (r.removal?.keptBecause) {
+    return `A provider rule (${r.removal.pattern}) forbids ${where} for this name. Its record there is kept for now: ${r.removal.keptBecause}`;
+  }
+  if (r.removal) {
+    return `A provider rule (${r.removal.pattern}) forbids ${where} for this name. TrafegoDNS will remove its record there at ${r.removal.removeAt}.`;
+  }
+  if (ctx.removeForbidden && !removableWhenForbidden({ managed: r.managed, ownership: r.ownership, source: r.source })) {
+    return `A provider rule forbids ${where} for this name, but a record still exists there. TrafegoDNS did not create it, so it will not remove it; delete it at the provider if it should go.`;
+  }
+  return `A provider rule forbids ${where} for this name, but a record still exists there. TrafegoDNS will not remove it; delete it at the provider if it should go.`;
+}
+
+/** Why a record pending removal is kept: the name is not yet published at a provider the rules allow. */
+function keptBecause(r: DbRecord, ctx: Context): string | null {
+  const name = r.name.toLowerCase();
+  if (publishedElsewhere(ctx.trace, name, r.providerId, (id) => ctx.loaded.has(id)).length > 0) return null;
+  const policy = providerPolicyFor(name, ctx.providerRules);
+  if (policy.onlyTo && policy.onlyTo.providerIds.size > 0) {
+    const names = [...policy.onlyTo.providerIds].map((id) => providerView(ctx, id).name ?? id).join(', ');
+    return `${names} has no record for this name yet, and the last record is never removed.`;
+  }
+  return 'no provider the rules allow has a record for this name yet, and the last record is never removed.';
+}
+
+/** Latest removal per provider and type for these names, unless a record has been written there again since. */
+function removedByRule(names: Set<string>, ctx: Context): HostnameExplanation['removedByRule'] {
+  const seen = new Set<string>();
+  const out: HostnameExplanation['removedByRule'] = [];
+  for (const r of ctx.removals) {
+    if (!names.has(r.name)) continue;
+    const key = `${r.providerId}|${r.name}|${r.type}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const back = ctx.records.some((rec) => rec.providerId === r.providerId && rec.name.toLowerCase() === r.name && rec.type === r.type);
+    if (back) continue;
+    const provider = providerView(ctx, r.providerId);
+    out.push({
+      provider,
+      fqdn: r.name,
+      type: r.type,
+      pattern: r.pattern,
+      removedAt: r.at.toISOString(),
+      message: `Removed from ${provider.name ?? provider.id} at ${r.at.toISOString()} because of rule ${r.pattern}.`,
+    });
+  }
+  return out;
 }
