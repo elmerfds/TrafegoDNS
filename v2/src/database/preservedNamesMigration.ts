@@ -1,13 +1,16 @@
 /**
- * One-off clean-up of preserved hostnames that are not full names ("*", "@", "www"). Such an entry
- * never matched anything. For each one:
- *  - it would become a wildcard (a bare "*", or the only matching records are wildcard records):
- *    deleted, because a "*.zone" pattern would protect every name in the zone. Wildcard records
- *    made by hand are never changed or removed anyway.
- *  - exactly one record has the matching full name: rewritten to that name (or deleted when the
- *    full name is already preserved).
- *  - otherwise (no record, several zones, "@"): left as is; explain warns about it.
- * Never adds a "*." pattern. Each change is written to the audit log. Safe to run on every start.
+ * One-off clean-up of preserved hostnames that are not full names ("*", "@", "www"), run once
+ * providers are loaded so their zones are known. Such an entry matched nothing, unless a record
+ * has exactly that name (Pi-hole and AdGuard can keep names as typed), in which case it is left.
+ * For every other relative entry:
+ *  - a bare "*": deleted, because its full form "*.zone" is a pattern that would protect every
+ *    name in the zone. Wildcard records made by hand are never changed or removed anyway.
+ *  - "<entry>.<zone>" (the zone itself for "@") is an existing record name in exactly one
+ *    configured zone: rewritten to that name, or deleted when it is already preserved.
+ *  - otherwise (no such record, or several zones): left as is; explain warns about it.
+ * Names are only ever built as entry + "." + a configured zone, never by prefix, so the
+ * clean-up cannot widen protection, and it never adds a "*." pattern. Each change is written to
+ * the audit log. Safe to run on every start.
  */
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
@@ -20,7 +23,7 @@ export interface PreservedNameChange {
   reason: string;
 }
 
-export function migrateRelativePreservedNames(sqliteDb: Database.Database): PreservedNameChange[] {
+export function migrateRelativePreservedNames(sqliteDb: Database.Database, zones: readonly string[]): PreservedNameChange[] {
   const tables = new Set(
     (sqliteDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name)
   );
@@ -31,7 +34,10 @@ export function migrateRelativePreservedNames(sqliteDb: Database.Database): Pres
     .all() as Array<{ id: string; hostname: string }>;
   if (entries.length === 0) return [];
 
-  const allNames = (sqliteDb.prepare('SELECT DISTINCT lower(name) AS name FROM dns_records').all() as Array<{ name: string }>).map((r) => r.name);
+  const recordNames = new Set(
+    (sqliteDb.prepare('SELECT DISTINCT lower(name) AS name FROM dns_records').all() as Array<{ name: string }>).map((r) => r.name)
+  );
+  const zoneList = [...new Set(zones.map((z) => z.trim().toLowerCase().replace(/\.+$/, '')).filter(Boolean))];
   const preserved = new Set(
     (sqliteDb.prepare('SELECT lower(hostname) AS h FROM preserved_hostnames').all() as Array<{ h: string }>).map((r) => r.h)
   );
@@ -46,9 +52,11 @@ export function migrateRelativePreservedNames(sqliteDb: Database.Database): Pres
   const changes: PreservedNameChange[] = [];
   for (const { id, hostname } of entries) {
     const entry = hostname.trim().toLowerCase();
-    const matches = entry === '@' ? [] : [...new Set(allNames.filter((n) => n.startsWith(`${entry}.`)))];
     let change: PreservedNameChange;
-    if (entry === '*' || (matches.length > 0 && matches.every((n) => n.startsWith('*.')))) {
+    if (recordNames.has(entry)) {
+      // A record has exactly this name (a provider that keeps relative names): it works today
+      change = { entry, action: 'left', reason: 'A record has exactly this name, so it already protects that record.' };
+    } else if (entry === '*') {
       change = {
         entry,
         action: 'deleted',
@@ -57,22 +65,28 @@ export function migrateRelativePreservedNames(sqliteDb: Database.Database): Pres
           'Wildcard records made by hand are never changed or removed by TrafegoDNS.',
       };
       del.run(id);
-    } else if (matches.length === 1 && !matches[0]!.startsWith('*')) {
-      const full = matches[0]!;
-      if (preserved.has(full)) {
-        change = { entry, action: 'deleted', to: full, reason: `It matched nothing, and ${full} is already preserved.` };
-        del.run(id);
-      } else {
-        change = { entry, action: 'rewritten', to: full, reason: `It matched nothing; ${full} is the only record with that name.` };
-        rewrite.run(full, id);
-        preserved.add(full);
-      }
     } else {
-      change = {
-        entry,
-        action: 'left',
-        reason: matches.length > 1 ? `Several records could be meant (${matches.join(', ')}).` : 'No record has a matching full name.',
-      };
+      const candidates = zoneList.map((z) => (entry === '@' ? z : `${entry}.${z}`)).filter((n) => recordNames.has(n));
+      const full = candidates[0];
+      if (candidates.length === 1 && full && !full.startsWith('*')) {
+        if (preserved.has(full)) {
+          change = { entry, action: 'deleted', to: full, reason: `It matched nothing, and ${full} is already preserved.` };
+          del.run(id);
+        } else {
+          change = { entry, action: 'rewritten', to: full, reason: `It matched nothing; ${full} is the only record with that name in a configured zone.` };
+          rewrite.run(full, id);
+          preserved.add(full);
+        }
+      } else {
+        change = {
+          entry,
+          action: 'left',
+          reason:
+            candidates.length > 1
+              ? `Several zones have a record with that name (${candidates.join(', ')}).`
+              : 'No configured zone has a record with that name.',
+        };
+      }
     }
     changes.push(change);
     if (change.action !== 'left') {

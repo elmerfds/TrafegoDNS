@@ -11,6 +11,7 @@ let ctx: TestContext;
 let token: string;
 const providerId = uuid();
 const auth = () => ({ Authorization: `Bearer ${token}` });
+let providerKeepsRelative = false; // like Pi-hole and AdGuard
 
 beforeAll(async () => {
   ctx = await createTestApp();
@@ -20,7 +21,7 @@ beforeAll(async () => {
   const now = new Date();
   await getDatabase().insert(providers).values({ id: providerId, name: 'cf', type: 'cloudflare', credentials: '{}', createdAt: now, updatedAt: now });
   // A provider stub that, like the real ones, stores full names ("*" -> "*.example.com", "@" -> "example.com")
-  const full = (n: string) => (n === '@' ? 'example.com' : n.endsWith('.example.com') || n === 'example.com' ? n : `${n}.example.com`);
+  const full = (n: string) => (providerKeepsRelative ? n : n === '@' ? 'example.com' : n.endsWith('.example.com') || n === 'example.com' ? n : `${n}.example.com`);
   const provider = {
     getProviderId: () => providerId,
     getProviderName: () => 'cf',
@@ -32,6 +33,7 @@ beforeAll(async () => {
   container.registerInstance(ServiceTokens.DNS_MANAGER, {
     getProvider: (id: string) => (id === providerId ? provider : undefined),
     getDefaultProvider: () => provider,
+    getAllProviders: () => new Map([[providerId, { getZoneName: () => 'example.com' }]]),
   } as never);
 });
 afterAll(async () => { await ctx?.cleanup(); });
@@ -47,6 +49,25 @@ describe('POST /preserved-hostnames', () => {
       expect(res.body.error.message).toMatch(msg);
     }
   });
+  it('accepts a single-label name when a record has exactly that name (Pi-hole, AdGuard)', async () => {
+    const { getDatabase } = await import('../../../src/database/connection.js');
+    const { dnsRecords } = await import('../../../src/database/schema/index.js');
+    const now = new Date();
+    await getDatabase().insert(dnsRecords).values({ id: uuid(), providerId, type: 'A', name: 'nas', content: '192.168.1.5', source: 'traefik', createdAt: now, updatedAt: now });
+    const res = await request(ctx.app).post('/api/v1/preserved-hostnames').set(auth()).send({ hostname: 'NAS' });
+    expect(res.status).toBe(201);
+    expect(res.body.warning).toBeUndefined();
+    expect(await preservedList()).toContain('nas');
+    await request(ctx.app).delete(`/api/v1/preserved-hostnames/${res.body.data.id}`).set(auth());
+  });
+
+  it('accepts a name outside every configured zone, with a warning', async () => {
+    const res = await request(ctx.app).post('/api/v1/preserved-hostnames').set(auth()).send({ hostname: 'app.home' });
+    expect(res.status).toBe(201);
+    expect(res.body.warning).toMatch(/not under any configured zone \(example\.com\)/);
+    await request(ctx.app).delete(`/api/v1/preserved-hostnames/${res.body.data.id}`).set(auth());
+  });
+
   it('accepts full names and *.domain patterns', async () => {
     expect((await request(ctx.app).post('/api/v1/preserved-hostnames').set(auth()).send({ hostname: 'Keep.Example.com.' })).status).toBe(201);
     expect((await request(ctx.app).post('/api/v1/preserved-hostnames').set(auth()).send({ hostname: '*.admin.example.com' })).status).toBe(201);
@@ -63,6 +84,18 @@ describe('creating a record with preserve ticked', () => {
     expect(list).toContain('example.com');
     expect(list).not.toContain('app');
     expect(list).not.toContain('@');
+  });
+
+  it('keeps a relative name exactly as a provider stores it, with no wildcard note', async () => {
+    providerKeepsRelative = true;
+    try {
+      const res = await request(ctx.app).post('/api/v1/dns/records').set(auth()).send({ type: 'A', name: 'printer', content: '192.168.1.7', preserved: true });
+      expect(res.status).toBe(201);
+      expect(res.body.message).toBeUndefined();
+      expect(await preservedList()).toContain('printer');
+    } finally {
+      providerKeepsRelative = false;
+    }
   });
 
   it('stores nothing for a wildcard record and says it is already protected', async () => {

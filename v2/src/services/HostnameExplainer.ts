@@ -420,8 +420,15 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
   const preservedBy = matchPattern(name, ctx.preserved);
   // A preserved entry that is not a full name ("www") matches nothing; the start-up clean-up
   // leaves it when it cannot tell which record was meant
-  const firstLabel = name.split('.')[0];
-  const relative = ctx.preserved.find((p) => !p.includes('.') && p === firstLabel);
+  // ("app.home" in zone example.com is the same mistake with a dot in it)
+  const zones = [...ctx.providers.values()].map((p) => p.zone).filter((z): z is string => !!z);
+  const relative = ctx.preserved.find(
+    (p) =>
+      !p.startsWith('*') &&
+      name.startsWith(`${p}.`) &&
+      !zones.some((z) => p === z || p.endsWith(`.${z}`)) &&
+      !ctx.records.some((r) => r.name.toLowerCase() === p)
+  );
   if (relative && !preservedBy) {
     warnings.push(`The preserved entry "${relative}" is not a full name, so it does not protect ${name}. Preserve "${name}" instead, and remove "${relative}".`);
   }

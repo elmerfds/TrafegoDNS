@@ -2,11 +2,12 @@
  * DNS Manager Service
  * Orchestrates DNS record management across providers
  */
+import { migrateRelativePreservedNames } from '../database/preservedNamesMigration.js';
 import { deleteSafely } from '../providers/base/deleteSafely.js';
 import { v4 as uuidv4 } from 'uuid';
 import { logger, createChildLogger } from '../core/Logger.js';
 import { eventBus, EventTypes } from '../core/EventBus.js';
-import { getDatabase } from '../database/connection.js';
+import { getDatabase, getSqliteDatabase } from '../database/connection.js';
 import { dnsRecords, providers, preservedHostnames, hostnameOverrides, tunnels, tunnelIngressRules } from '../database/schema/index.js';
 import { eq, and, isNull, lt, or, like, sql } from 'drizzle-orm';
 import { DNSProvider, createProvider, type BatchResult } from '../providers/index.js';
@@ -157,6 +158,13 @@ export class DNSManager {
     try {
       // Load providers from database
       await this.loadProviders();
+
+      // Preserved entries that are not full names ("*", "www"): needs the loaded zones
+      try {
+        migrateRelativePreservedNames(getSqliteDatabase(), [...this.providerInstances.values()].map((p) => p.getZoneName()));
+      } catch (error) {
+        this.logger.warn({ error }, 'Preserved hostname clean-up failed; entries left as they are');
+      }
 
       // Load hostname overrides
       await this.loadHostnameOverrides();

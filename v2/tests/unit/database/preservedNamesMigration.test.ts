@@ -13,6 +13,8 @@ afterEach(() => {
   dir = undefined;
 });
 
+const ZONES = ['example.com', 'example.net'];
+
 function seeded() {
   dir = mkdtempSync(join(tmpdir(), 'trafego-preserved-'));
   initDatabase({ path: join(dir, 'db.sqlite') });
@@ -24,9 +26,13 @@ function seeded() {
     ['3', 'A', 'www.example.com', 'traefik'],
     ['4', 'A', 'api.example.com', 'traefik'], ['5', 'A', 'api.example.net', 'traefik'],
     ['6', 'A', 'mail.example.com', 'traefik'],
+    ['7', 'A', 'nas', 'traefik'], // a provider that keeps relative names
+    ['7b', 'A', 'nas.example.com', 'traefik'], // must not pull the "nas" entry away from the "nas" record
+    ['8', 'A', 'dev.staging.other.org', 'traefik'], // outside the configured zones
+    ['9', 'A', 'example.com', 'traefik'],
   ]) rec.run(id, type, name, source);
   const pres = db.prepare('INSERT INTO preserved_hostnames (id, hostname, reason, created_at, updated_at) VALUES (?, ?, ?, 0, 0)');
-  for (const [id, h] of [['p1', '*'], ['p2', 'www'], ['p3', 'api'], ['p4', '@'], ['p5', 'mail'], ['p6', 'mail.example.com'], ['p7', 'ghost'], ['p8', 'auth.example.com']]) {
+  for (const [id, h] of [['p1', '*'], ['p2', 'www'], ['p3', 'api'], ['p4', '@'], ['p5', 'mail'], ['p6', 'mail.example.com'], ['p7', 'ghost'], ['p8', 'auth.example.com'], ['p9', 'nas'], ['p10', 'dev']]) {
     pres.run(id, h, 'test');
   }
   return db;
@@ -35,24 +41,31 @@ const preserved = (db: Database.Database) =>
   (db.prepare('SELECT hostname FROM preserved_hostnames ORDER BY hostname').all() as Array<{ hostname: string }>).map((r) => r.hostname);
 
 describe('migrateRelativePreservedNames', () => {
-  it('deletes "*", rewrites only unambiguous names, leaves the rest, and never adds a *.zone pattern', () => {
+  it('deletes "*", rewrites only entry.<configured zone> when exactly one record has it, leaves the rest', () => {
     const db = seeded();
-    const changes = migrateRelativePreservedNames(db);
+    const changes = migrateRelativePreservedNames(db, ZONES);
     expect(Object.fromEntries(changes.map((c) => [c.entry, [c.action, c.to ?? null]]))).toEqual({
       '*': ['deleted', null],
       www: ['rewritten', 'www.example.com'],
       api: ['left', null], // api.example.com and api.example.net
-      '@': ['left', null],
+      '@': ['rewritten', 'example.com'], // only example.com has an apex record
       mail: ['deleted', 'mail.example.com'], // already preserved
       ghost: ['left', null],
+      nas: ['left', null], // a record is named exactly "nas": it works today
+      dev: ['left', null], // never rewritten by prefix to dev.staging.other.org
     });
-    expect(preserved(db)).toEqual(['@', 'api', 'auth.example.com', 'ghost', 'mail.example.com', 'www.example.com']);
-    expect(preserved(db).filter((h) => h.startsWith('*'))).toEqual([]);
-    const audit = db.prepare("SELECT action, details FROM audit_logs WHERE resource_type = 'preserved_hostname' ORDER BY action").all() as Array<{ action: string; details: string }>;
-    expect(audit.map((a) => [a.action, JSON.parse(a.details).hostname])).toEqual([['delete', '*'], ['delete', 'mail'], ['update', 'www']]);
+    expect(preserved(db)).toEqual(['api', 'auth.example.com', 'dev', 'example.com', 'ghost', 'mail.example.com', 'nas', 'www.example.com']);
+    const audit = db.prepare("SELECT action, details FROM audit_logs WHERE resource_type = 'preserved_hostname' ORDER BY action, details").all() as Array<{ action: string; details: string }>;
+    expect(audit.map((a) => [a.action, JSON.parse(a.details).hostname]).sort()).toEqual([['delete', '*'], ['delete', 'mail'], ['update', '@'], ['update', 'www']]);
     // Running again changes nothing
-    expect(migrateRelativePreservedNames(db).every((c) => c.action === 'left')).toBe(true);
-    expect(preserved(db)).toEqual(['@', 'api', 'auth.example.com', 'ghost', 'mail.example.com', 'www.example.com']);
+    expect(migrateRelativePreservedNames(db, ZONES).every((c) => c.action === 'left')).toBe(true);
+    expect(preserved(db)).toEqual(['api', 'auth.example.com', 'dev', 'example.com', 'ghost', 'mail.example.com', 'nas', 'www.example.com']);
+  });
+
+  it('with no zones known, rewrites nothing', () => {
+    const db = seeded();
+    const changes = migrateRelativePreservedNames(db, []);
+    expect(changes.filter((c) => c.action === 'rewritten')).toEqual([]);
   });
 
   it('never adds a *.zone pattern, whatever the records and entries are', () => {
@@ -71,7 +84,10 @@ describe('migrateRelativePreservedNames', () => {
       const pres = db.prepare('INSERT OR IGNORE INTO preserved_hostnames (id, hostname, created_at, updated_at) VALUES (?, ?, 0, 0)');
       for (let i = 0; i < 4; i++) pres.run(`p${i}`, labels[rand(labels.length)]);
       const before = new Set(preserved(db));
-      migrateRelativePreservedNames(db);
+      const changes = migrateRelativePreservedNames(db, zones);
+      for (const c of changes.filter((x) => x.action === 'rewritten')) {
+        expect(zones.map((z) => (c.entry === '@' ? z : `${c.entry}.${z}`))).toContain(c.to);
+      }
       const added = preserved(db).filter((h) => !before.has(h));
       expect(added.filter((h) => h.startsWith('*.') || h === '*')).toEqual([]);
       expect(preserved(db)).not.toContain('*');

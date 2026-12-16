@@ -9,7 +9,22 @@ import { preservedHostnames } from '../../database/schema/index.js';
 import { eq } from 'drizzle-orm';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { z } from 'zod';
-import { preservedEntryProblem } from '../../utils/preservedNames.js';
+import { preservedEntryProblem, preservedEntryNote } from '../../utils/preservedNames.js';
+import { dnsRecords } from '../../database/schema/index.js';
+import { sql } from 'drizzle-orm';
+import { container, ServiceTokens } from '../../core/ServiceContainer.js';
+import type { DNSManager } from '../../services/DNSManager.js';
+
+/** Zones of the loaded providers, for warnings; empty when the DNS manager is not running. */
+function configuredZones(): string[] {
+  if (!container.has(ServiceTokens.DNS_MANAGER)) return [];
+  try {
+    const manager = container.resolveSync<DNSManager>(ServiceTokens.DNS_MANAGER);
+    return [...manager.getAllProviders().values()].map((p) => p.getZoneName().toLowerCase()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 import { normalizeHostname } from '../../utils/hostnameExclusion.js';
 
 // Validation schemas
@@ -66,9 +81,14 @@ export const createPreservedHostname = asyncHandler(async (req: Request, res: Re
   const input = createPreservedHostnameSchema.parse(req.body);
   const db = getDatabase();
 
-  const problem = preservedEntryProblem(input.hostname);
-  if (problem) throw ApiError.badRequest(problem);
   const hostname = normalizeHostname(input.hostname);
+  // A provider that keeps relative names (Pi-hole, AdGuard) can have a record named "nas"
+  const [sameName] = await db.select({ id: dnsRecords.id }).from(dnsRecords)
+    .where(sql`lower(${dnsRecords.name}) = ${hostname}`).limit(1);
+  const isRecordName = (n: string): boolean => n === hostname && sameName !== undefined;
+  const problem = preservedEntryProblem(hostname, isRecordName);
+  if (problem) throw ApiError.badRequest(problem);
+  const warning = preservedEntryNote(hostname, configuredZones(), isRecordName);
 
   // Check for duplicate
   const [existing] = await db
@@ -108,6 +128,7 @@ export const createPreservedHostname = asyncHandler(async (req: Request, res: Re
       createdAt: now,
       updatedAt: now,
     },
+    ...(warning ? { warning } : {}),
   });
 });
 

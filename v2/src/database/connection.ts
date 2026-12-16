@@ -1,7 +1,6 @@
 /**
  * Database connection management
  */
-import { migrateRelativePreservedNames } from './preservedNamesMigration.js';
 import Database from 'better-sqlite3';
 import { drizzle, BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -537,11 +536,7 @@ function runSchemaMigrationSteps(sqliteDb: Database.Database): void {
   if (!exclusionCols.some((c) => c.name === 'exclude_from')) sqliteDb.exec('ALTER TABLE excluded_hostnames ADD COLUMN exclude_from TEXT');
 
   // Move a saved excluded_hostnames setting into the excluded_hostnames table
-  migrateExcludedHostnamesSetting(sqliteDb);
-
-  // Preserved entries that are not full names ("*", "www") never matched anything
-  migrateRelativePreservedNames(sqliteDb);
-}
+  migrateExcludedHostnamesSetting(sqliteDb);}
 
 /**
  * Exclusions used to be one comma-separated setting. Copy a saved value into the
