@@ -91,3 +91,43 @@ describe('POST /hostnames/refresh', () => {
     expect(res.body.data).toEqual({ lastSyncAt: '2026-01-02T00:00:00.000Z', refreshed: true });
   });
 });
+
+describe('GET /hostnames/:hostname/public', () => {
+  it('compares public DNS with what TrafegoDNS wants', async () => {
+    const { setLookup } = await import('../../../src/services/PublicDnsCheck.js');
+    const calls: string[] = [];
+    setLookup(async (server, name, type) => {
+      calls.push(`${name} ${type}`);
+      return type === 'A'
+        ? { status: 'ok', cname: null, values: [{ data: '192.0.2.1', ttl: 60 }] }
+        : { status: 'nodata', cname: null, values: [] };
+    });
+    try {
+      expect((await request(ctx.app).get('/api/v1/hostnames/app.example.com/public')).status).toBe(401);
+      const res = await request(ctx.app).get('/api/v1/hostnames/app.example.com/public').set(auth());
+      expect(res.status).toBe(200);
+      // The trace's provider is unknown to the database, so it is not treated as public DNS
+      expect(res.body.data).toMatchObject({ hostname: 'app.example.com', verdict: 'not_applicable', transport: 'doh' });
+      expect(calls).toEqual([]);
+    } finally {
+      setLookup(null);
+    }
+  });
+
+  it('refuses names TrafegoDNS does not know', async () => {
+    const res = await request(ctx.app).get('/api/v1/hostnames/random.example.org/public').set(auth());
+    expect(res.status).toBe(404);
+    expect((await request(ctx.app).get(`/api/v1/hostnames/${encodeURIComponent('*.example.com')}/public`).set(auth())).status).toBe(400);
+  });
+
+  it('answers 503 when the check is turned off', async () => {
+    process.env.PUBLIC_DNS_RESOLVERS = 'off';
+    try {
+      const res = await request(ctx.app).get('/api/v1/hostnames/app.example.com/public').set(auth());
+      expect(res.status).toBe(503);
+      expect(res.body.error?.code ?? res.body.code).toBe('PUBLIC_CHECK_DISABLED');
+    } finally {
+      delete process.env.PUBLIC_DNS_RESOLVERS;
+    }
+  });
+});

@@ -8,6 +8,7 @@ import { ApiError, asyncHandler } from '../middleware/index.js';
 import { container, ServiceTokens } from '../../core/ServiceContainer.js';
 import type { DNSManager } from '../../services/DNSManager.js';
 import { explainAllHostnames, explainHostname } from '../../services/HostnameExplainer.js';
+import { checkPublicDns, publicResolvers } from '../../services/PublicDnsCheck.js';
 import { isValidExclusionPattern } from '../../utils/hostnameExclusion.js';
 
 const DECISIONS = [
@@ -64,6 +65,29 @@ export const explainHostnameHandler = asyncHandler(async (req: Request, res: Res
   }
   const manager = dnsManager();
   const data = await explainHostname(hostname, manager.getLastSyncTrace(), manager.getAllProviders());
+  res.json({ success: true, data });
+});
+
+/**
+ * GET /hostnames/:hostname/public
+ * What public DNS answers for a hostname TrafegoDNS knows about, compared with what it wants.
+ */
+export const publicDnsHandler = asyncHandler(async (req: Request, res: Response) => {
+  const hostname = String(req.params.hostname ?? '');
+  if (hostname.length > 253 || hostname.startsWith('*') || !isValidExclusionPattern(hostname)) {
+    throw ApiError.badRequest('hostname must be a valid DNS name');
+  }
+  const resolvers = publicResolvers();
+  if (resolvers.length === 0) {
+    throw new ApiError(503, 'The public DNS check is turned off (PUBLIC_DNS_RESOLVERS=off)', 'PUBLIC_CHECK_DISABLED');
+  }
+  const manager = dnsManager();
+  const explanation = await explainHostname(hostname, manager.getLastSyncTrace(), manager.getAllProviders());
+  // Only names TrafegoDNS knows, so this is not an open lookup service
+  if (!explanation.seen && explanation.targets.length === 0 && explanation.otherRecords.length === 0) {
+    throw new ApiError(404, 'TrafegoDNS does not know this hostname', 'NOT_FOUND');
+  }
+  const data = await checkPublicDns(explanation, resolvers);
   res.json({ success: true, data });
 });
 

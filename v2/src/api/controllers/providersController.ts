@@ -14,6 +14,8 @@ import { createProvider, TRAFEGO_OWNERSHIP_MARKER } from '../../providers/index.
 import { getAllProviderTypes, getProviderTypeInfo } from '../../providers/providerTypes.js';
 import type { ProviderType } from '../../types/index.js';
 import { encryptCredentials, decryptCredentials } from '../../utils/credentialCrypto.js';
+import { providerIsPublic } from '../../services/publicDnsProviders.js';
+import { clearPublicDnsCache } from '../../services/PublicDnsCheck.js';
 
 /**
  * Get all available provider types with their features
@@ -72,6 +74,7 @@ export const listProviders = asyncHandler(async (req: Request, res: Response) =>
     type: providers.type,
     isDefault: providers.isDefault,
     enabled: providers.enabled,
+    publicDns: providers.publicDns,
     settings: providers.settings,
     credentials: providers.credentials,
     createdAt: providers.createdAt,
@@ -123,6 +126,8 @@ export const listProviders = asyncHandler(async (req: Request, res: Response) =>
       type: p.type,
       isDefault: p.isDefault,
       enabled: p.enabled,
+      publicDns: providerIsPublic(p.type, p.publicDns),
+      publicDnsOverride: p.publicDns ?? null,
       settings: { ...parsedSettings, ...zoneInfo },
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
@@ -150,6 +155,7 @@ export const getProvider = asyncHandler(async (req: Request, res: Response) => {
       type: providers.type,
       isDefault: providers.isDefault,
       enabled: providers.enabled,
+      publicDns: providers.publicDns,
       settings: providers.settings,
       credentials: providers.credentials,
       createdAt: providers.createdAt,
@@ -184,6 +190,8 @@ export const getProvider = asyncHandler(async (req: Request, res: Response) => {
     success: true,
     data: {
       ...provider,
+      publicDns: providerIsPublic(provider.type, provider.publicDns),
+      publicDnsOverride: provider.publicDns ?? null,
       settings: JSON.parse(provider.settings),
       credentials: maskedCredentials,
     },
@@ -224,6 +232,7 @@ export const createProviderHandler = asyncHandler(async (req: Request, res: Resp
     credentials: encryptCredentials(input.credentials),
     settings: JSON.stringify(input.settings ?? {}),
     enabled: input.enabled,
+    publicDns: input.publicDns ?? null,
     createdAt: now,
     updatedAt: now,
   });
@@ -243,6 +252,8 @@ export const createProviderHandler = asyncHandler(async (req: Request, res: Resp
       type: input.type,
       isDefault: input.isDefault,
       enabled: input.enabled,
+      publicDns: providerIsPublic(input.type, input.publicDns ?? null),
+      publicDnsOverride: input.publicDns ?? null,
       createdAt: now,
       updatedAt: now,
     },
@@ -299,6 +310,8 @@ export const updateProvider = asyncHandler(async (req: Request, res: Response) =
   if (input.settings !== undefined) updateData.settings = JSON.stringify(input.settings);
   if (input.isDefault !== undefined) updateData.isDefault = input.isDefault;
   if (input.enabled !== undefined) updateData.enabled = input.enabled;
+  if (input.publicDns !== undefined) updateData.publicDns = input.publicDns;
+  if (input.publicDns !== undefined && input.publicDns !== existing.publicDns) clearPublicDnsCache();
 
   await db.update(providers).set(updateData).where(eq(providers.id, id));
 
@@ -308,6 +321,7 @@ export const updateProvider = asyncHandler(async (req: Request, res: Response) =
   if (input.enabled !== undefined && input.enabled !== existing.enabled) auditDetails.enabledChanged = { from: existing.enabled, to: input.enabled };
   if (input.isDefault !== undefined && input.isDefault !== existing.isDefault) auditDetails.isDefaultChanged = { from: existing.isDefault, to: input.isDefault };
   if (input.credentials !== undefined) auditDetails.credentialsUpdated = true;
+  if (input.publicDns !== undefined && input.publicDns !== existing.publicDns) auditDetails.publicDnsChanged = { from: existing.publicDns, to: input.publicDns };
 
   setAuditContext(req, {
     action: 'update',
@@ -323,6 +337,7 @@ export const updateProvider = asyncHandler(async (req: Request, res: Response) =
       type: providers.type,
       isDefault: providers.isDefault,
       enabled: providers.enabled,
+      publicDns: providers.publicDns,
       createdAt: providers.createdAt,
       updatedAt: providers.updatedAt,
     })
@@ -332,7 +347,9 @@ export const updateProvider = asyncHandler(async (req: Request, res: Response) =
 
   res.json({
     success: true,
-    data: provider,
+    data: provider
+      ? { ...provider, publicDns: providerIsPublic(provider.type, provider.publicDns), publicDnsOverride: provider.publicDns ?? null }
+      : provider,
   });
 });
 

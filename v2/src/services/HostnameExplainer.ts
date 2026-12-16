@@ -9,6 +9,7 @@ import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { REMOVE_FORBIDDEN_SETTING, invalidRulesFor, publishedElsewhere, removableWhenForbidden } from './forbiddenRemoval.js';
 import type { DNSRecord as DbRecord } from '../database/schema/index.js';
 import { getSettingsService } from './SettingsService.js';
+import { providerIsPublic } from './publicDnsProviders.js';
 import { findExclusionMatch, normalizeHostname } from '../utils/hostnameExclusion.js';
 import { loadExclusionPolicy } from './exclusions.js';
 import { providerPolicyFor, ruleForbidding, type ProviderRule } from './providerRules.js';
@@ -69,6 +70,8 @@ export interface ExplainedProvider {
   type: string | null;
   zone: string | null;
   enabled: boolean;
+  /** Public, authoritative DNS (by type unless set on the provider); false for internal DNS. */
+  public: boolean;
 }
 
 export interface ExplainedTarget {
@@ -200,7 +203,7 @@ async function loadContext(trace: SyncTrace | null, liveProviders: Map<string, P
   const settings = getSettingsService();
 
   const providerRows = await db
-    .select({ id: providers.id, name: providers.name, type: providers.type, enabled: providers.enabled })
+    .select({ id: providers.id, name: providers.name, type: providers.type, enabled: providers.enabled, publicDns: providers.publicDns })
     .from(providers);
   const providerMap = new Map<string, ExplainedProvider>();
   for (const p of providerRows) {
@@ -211,6 +214,7 @@ async function loadContext(trace: SyncTrace | null, liveProviders: Map<string, P
       type: p.type,
       zone: live?.getZoneName()?.toLowerCase() ?? null,
       enabled: p.enabled,
+      public: providerIsPublic(p.type, p.publicDns),
     });
   }
 
@@ -266,7 +270,7 @@ async function loadContext(trace: SyncTrace | null, liveProviders: Map<string, P
 }
 
 function providerView(ctx: Context, id: string): ExplainedProvider {
-  return ctx.providers.get(id) ?? { id, name: null, type: null, zone: null, enabled: false };
+  return ctx.providers.get(id) ?? { id, name: null, type: null, zone: null, enabled: false, public: false };
 }
 
 function explainRecord(r: DbRecord, ctx: Context): ExplainedRecord {

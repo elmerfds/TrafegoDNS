@@ -498,6 +498,13 @@ function runSchemaMigrationSteps(sqliteDb: Database.Database): void {
   // Add new provider types (adguard, pihole) to providers table CHECK constraint
   migrateProviderTypeConstraint(sqliteDb);
 
+  // Provider-level public/internal flag for the public DNS check (null: by type).
+  // After the providers table rebuild above, which copies a fixed column list.
+  const providerCols = sqliteDb.prepare('PRAGMA table_info(providers)').all() as Array<{ name: string }>;
+  if (providerCols.length > 0 && !providerCols.some((col) => col.name === 'public_dns')) {
+    sqliteDb.exec('ALTER TABLE providers ADD COLUMN public_dns INTEGER');
+  }
+
   // Add token column to tunnels table if it doesn't exist
   try {
     sqliteDb.exec('ALTER TABLE tunnels ADD COLUMN token TEXT');
