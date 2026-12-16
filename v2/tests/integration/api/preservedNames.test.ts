@@ -19,7 +19,8 @@ beforeAll(async () => {
   const { getDatabase } = await import('../../../src/database/connection.js');
   const { providers } = await import('../../../src/database/schema/index.js');
   const now = new Date();
-  await getDatabase().insert(providers).values({ id: providerId, name: 'cf', type: 'cloudflare', credentials: '{}', createdAt: now, updatedAt: now });
+  const { encryptCredentials } = await import('../../../src/utils/credentialCrypto.js');
+  await getDatabase().insert(providers).values({ id: providerId, name: 'cf', type: 'cloudflare', credentials: encryptCredentials({ zoneName: 'example.com' }), createdAt: now, updatedAt: now });
   // A provider stub that, like the real ones, stores full names ("*" -> "*.example.com", "@" -> "example.com")
   const full = (n: string) => (providerKeepsRelative ? n : n === '@' ? 'example.com' : n.endsWith('.example.com') || n === 'example.com' ? n : `${n}.example.com`);
   const provider = {
@@ -33,7 +34,6 @@ beforeAll(async () => {
   container.registerInstance(ServiceTokens.DNS_MANAGER, {
     getProvider: (id: string) => (id === providerId ? provider : undefined),
     getDefaultProvider: () => provider,
-    getAllProviders: () => new Map([[providerId, { getZoneName: () => 'example.com' }]]),
   } as never);
 });
 afterAll(async () => { await ctx?.cleanup(); });

@@ -342,8 +342,9 @@ and AdGuard can keep relative names such as `nas`).
 
 `POST` returns 400, with a message that says why, for entries that could never match: a bare
 `*`, `@`, or a name without a dot, unless a record has exactly that name. It accepts but returns
-a `warning` for a name that is outside every configured zone and that no record has (for
-example `app.home` with zone example.com).
+a `warning` for a name that is outside every provider's zone and that no record has (for
+example `app.home` with zone example.com). No warning is given while a provider has no fixed
+zone.
 
 Creating a record with `preserved: true` (`POST /dns/records`, `POST /dns/records/multi-create`)
 stores the name exactly as the provider stored it (the full name; `@` becomes the zone name for
@@ -358,8 +359,11 @@ this rule:
 - otherwise, when `<entry>.<zone>` (the zone itself for `@`) is a record name in exactly one
   configured zone, the entry is rewritten to it, or deleted when that name is already preserved;
 - anything else is left, and explain warns about it on the name it was probably meant for.
-Names are only built from configured zones, never matched by prefix, and a `*.zone` pattern is
-never added. Each change is in the audit log.
+Zones come from every provider on file, enabled or disabled. A provider without a fixed zone
+(Pi-hole or AdGuard without a domain) that has a record starting with the entry makes it
+ambiguous. If an enabled provider failed to load, only a bare `*` is removed that start and the
+rest waits for the next one. Names are only built from configured zones, never matched by
+prefix, and a `*.zone` pattern is never added. Each change is in the audit log.
 
 ## API key scopes
 

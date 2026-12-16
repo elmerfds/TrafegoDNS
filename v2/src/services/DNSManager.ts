@@ -2,6 +2,7 @@
  * DNS Manager Service
  * Orchestrates DNS record management across providers
  */
+import { providerZones } from './providerZones.js';
 import { migrateRelativePreservedNames } from '../database/preservedNamesMigration.js';
 import { deleteSafely } from '../providers/base/deleteSafely.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -159,12 +160,8 @@ export class DNSManager {
       // Load providers from database
       await this.loadProviders();
 
-      // Preserved entries that are not full names ("*", "www"): needs the loaded zones
-      try {
-        migrateRelativePreservedNames(getSqliteDatabase(), [...this.providerInstances.values()].map((p) => p.getZoneName()));
-      } catch (error) {
-        this.logger.warn({ error }, 'Preserved hostname clean-up failed; entries left as they are');
-      }
+      // Preserved entries that are not full names ("*", "www")
+      await this.cleanUpPreservedNames();
 
       // Load hostname overrides
       await this.loadHostnameOverrides();
@@ -185,6 +182,26 @@ export class DNSManager {
     } catch (error) {
       this.logger.error({ error }, 'Failed to initialize DNS Manager');
       throw error;
+    }
+  }
+
+  /**
+   * Clean up preserved entries that are not full names. Zones come from every provider on file,
+   * enabled or not; if an enabled provider failed to load, nothing is rewritten this start.
+   */
+  async cleanUpPreservedNames(): Promise<void> {
+    try {
+      const rows = await getDatabase()
+        .select({ id: providers.id, type: providers.type, credentials: providers.credentials, enabled: providers.enabled })
+        .from(providers);
+      const { zones, open } = providerZones(rows);
+      const failed = rows.filter((r) => r.enabled && !this.providerInstances.has(r.id)).map((r) => r.id);
+      if (failed.length > 0) {
+        this.logger.warn({ failed }, 'Preserved hostname clean-up: a provider failed to load, so only "*" entries are removed this start');
+      }
+      migrateRelativePreservedNames(getSqliteDatabase(), { zones, openProviderIds: open, rewrites: failed.length === 0 });
+    } catch (error) {
+      this.logger.warn({ error }, 'Preserved hostname clean-up failed; entries left as they are');
     }
   }
 

@@ -43,7 +43,7 @@ const preserved = (db: Database.Database) =>
 describe('migrateRelativePreservedNames', () => {
   it('deletes "*", rewrites only entry.<configured zone> when exactly one record has it, leaves the rest', () => {
     const db = seeded();
-    const changes = migrateRelativePreservedNames(db, ZONES);
+    const changes = migrateRelativePreservedNames(db, { zones: ZONES });
     expect(Object.fromEntries(changes.map((c) => [c.entry, [c.action, c.to ?? null]]))).toEqual({
       '*': ['deleted', null],
       www: ['rewritten', 'www.example.com'],
@@ -58,13 +58,19 @@ describe('migrateRelativePreservedNames', () => {
     const audit = db.prepare("SELECT action, details FROM audit_logs WHERE resource_type = 'preserved_hostname' ORDER BY action, details").all() as Array<{ action: string; details: string }>;
     expect(audit.map((a) => [a.action, JSON.parse(a.details).hostname]).sort()).toEqual([['delete', '*'], ['delete', 'mail'], ['update', '@'], ['update', 'www']]);
     // Running again changes nothing
-    expect(migrateRelativePreservedNames(db, ZONES).every((c) => c.action === 'left')).toBe(true);
+    expect(migrateRelativePreservedNames(db, { zones: ZONES }).every((c) => c.action === 'left')).toBe(true);
     expect(preserved(db)).toEqual(['api', 'auth.example.com', 'dev', 'example.com', 'ghost', 'mail.example.com', 'nas', 'www.example.com']);
+  });
+
+  it('with rewrites off, only deletes a bare "*"', () => {
+    const db = seeded();
+    const changes = migrateRelativePreservedNames(db, { zones: ZONES, rewrites: false });
+    expect(changes.filter((c) => c.action !== 'left').map((c) => c.entry)).toEqual(['*']);
   });
 
   it('with no zones known, rewrites nothing', () => {
     const db = seeded();
-    const changes = migrateRelativePreservedNames(db, []);
+    const changes = migrateRelativePreservedNames(db, { zones: [] });
     expect(changes.filter((c) => c.action === 'rewritten')).toEqual([]);
   });
 
@@ -84,7 +90,7 @@ describe('migrateRelativePreservedNames', () => {
       const pres = db.prepare('INSERT OR IGNORE INTO preserved_hostnames (id, hostname, created_at, updated_at) VALUES (?, ?, 0, 0)');
       for (let i = 0; i < 4; i++) pres.run(`p${i}`, labels[rand(labels.length)]);
       const before = new Set(preserved(db));
-      const changes = migrateRelativePreservedNames(db, zones);
+      const changes = migrateRelativePreservedNames(db, { zones });
       for (const c of changes.filter((x) => x.action === 'rewritten')) {
         expect(zones.map((z) => (c.entry === '@' ? z : `${c.entry}.${z}`))).toContain(c.to);
       }

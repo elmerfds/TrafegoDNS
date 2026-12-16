@@ -11,6 +11,11 @@
  * Names are only ever built as entry + "." + a configured zone, never by prefix, so the
  * clean-up cannot widen protection, and it never adds a "*." pattern. Each change is written to
  * the audit log. Safe to run on every start.
+ *
+ * The zones must be those of every provider on file, enabled or not. A provider whose zone is
+ * not fixed (Pi-hole or AdGuard without a domain) makes any entry it has a matching record for
+ * ambiguous. When the caller cannot vouch for the list (a provider failed to load), it passes
+ * rewrites: false: only a bare "*" is deleted, and everything else waits for the next start.
  */
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
@@ -23,7 +28,17 @@ export interface PreservedNameChange {
   reason: string;
 }
 
-export function migrateRelativePreservedNames(sqliteDb: Database.Database, zones: readonly string[]): PreservedNameChange[] {
+export interface PreservedNameZones {
+  /** Zones of every provider on file, enabled or not. */
+  zones: readonly string[];
+  /** Providers whose zone is not fixed: their records can match any name. */
+  openProviderIds?: readonly string[];
+  /** False when the zone list cannot be trusted this start: no rewrites. Default true. */
+  rewrites?: boolean;
+}
+
+export function migrateRelativePreservedNames(sqliteDb: Database.Database, opts: PreservedNameZones): PreservedNameChange[] {
+  const { zones, openProviderIds = [], rewrites = true } = opts;
   const tables = new Set(
     (sqliteDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name)
   );
@@ -34,9 +49,10 @@ export function migrateRelativePreservedNames(sqliteDb: Database.Database, zones
     .all() as Array<{ id: string; hostname: string }>;
   if (entries.length === 0) return [];
 
-  const recordNames = new Set(
-    (sqliteDb.prepare('SELECT DISTINCT lower(name) AS name FROM dns_records').all() as Array<{ name: string }>).map((r) => r.name)
-  );
+  const rows = sqliteDb.prepare('SELECT DISTINCT provider_id AS p, lower(name) AS name FROM dns_records').all() as Array<{ p: string; name: string }>;
+  const recordNames = new Set(rows.map((r) => r.name));
+  const open = new Set(openProviderIds);
+  const openNames = rows.filter((r) => open.has(r.p)).map((r) => r.name);
   const zoneList = [...new Set(zones.map((z) => z.trim().toLowerCase().replace(/\.+$/, '')).filter(Boolean))];
   const preserved = new Set(
     (sqliteDb.prepare('SELECT lower(hostname) AS h FROM preserved_hostnames').all() as Array<{ h: string }>).map((r) => r.h)
@@ -68,7 +84,12 @@ export function migrateRelativePreservedNames(sqliteDb: Database.Database, zones
     } else {
       const candidates = zoneList.map((z) => (entry === '@' ? z : `${entry}.${z}`)).filter((n) => recordNames.has(n));
       const full = candidates[0];
-      if (candidates.length === 1 && full && !full.startsWith('*')) {
+      const openMatch = entry !== '@' && openNames.some((n) => n.startsWith(`${entry}.`) && n !== full);
+      if (!rewrites) {
+        change = { entry, action: 'left', reason: 'A provider failed to load, so its zone may be missing; trying again next start.' };
+      } else if (openMatch) {
+        change = { entry, action: 'left', reason: 'A provider without a fixed zone has a record that could be the one meant.' };
+      } else if (candidates.length === 1 && full && !full.startsWith('*')) {
         if (preserved.has(full)) {
           change = { entry, action: 'deleted', to: full, reason: `It matched nothing, and ${full} is already preserved.` };
           del.run(id);

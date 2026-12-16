@@ -5,27 +5,20 @@
 import type { Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { getDatabase } from '../../database/connection.js';
-import { preservedHostnames } from '../../database/schema/index.js';
-import { eq } from 'drizzle-orm';
+import { dnsRecords, preservedHostnames, providers } from '../../database/schema/index.js';
+import { eq, sql } from 'drizzle-orm';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { z } from 'zod';
 import { preservedEntryProblem, preservedEntryNote } from '../../utils/preservedNames.js';
-import { dnsRecords } from '../../database/schema/index.js';
-import { sql } from 'drizzle-orm';
-import { container, ServiceTokens } from '../../core/ServiceContainer.js';
-import type { DNSManager } from '../../services/DNSManager.js';
-
-/** Zones of the loaded providers, for warnings; empty when the DNS manager is not running. */
-function configuredZones(): string[] {
-  if (!container.has(ServiceTokens.DNS_MANAGER)) return [];
-  try {
-    const manager = container.resolveSync<DNSManager>(ServiceTokens.DNS_MANAGER);
-    return [...manager.getAllProviders().values()].map((p) => p.getZoneName().toLowerCase()).filter(Boolean);
-  } catch {
-    return [];
-  }
-}
 import { normalizeHostname } from '../../utils/hostnameExclusion.js';
+import { providerZones } from '../../services/providerZones.js';
+
+/** Zones of every provider on file, for warnings. Empty when one has no fixed zone (Pi-hole). */
+async function configuredZones(): Promise<string[]> {
+  const rows = await getDatabase().select({ id: providers.id, type: providers.type, credentials: providers.credentials }).from(providers);
+  const { zones, open } = providerZones(rows);
+  return open.length > 0 ? [] : zones;
+}
 
 // Validation schemas
 const createPreservedHostnameSchema = z.object({
@@ -88,7 +81,7 @@ export const createPreservedHostname = asyncHandler(async (req: Request, res: Re
   const isRecordName = (n: string): boolean => n === hostname && sameName !== undefined;
   const problem = preservedEntryProblem(hostname, isRecordName);
   if (problem) throw ApiError.badRequest(problem);
-  const warning = preservedEntryNote(hostname, configuredZones(), isRecordName);
+  const warning = preservedEntryNote(hostname, await configuredZones(), isRecordName);
 
   // Check for duplicate
   const [existing] = await db
