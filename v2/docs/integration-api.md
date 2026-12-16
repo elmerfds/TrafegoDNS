@@ -333,6 +333,26 @@ POST /api/v1/excluded-hostnames
 { "pattern": "*.home.example.com", "onlyTo": ["dns29"], "note": "LAN only" }
 ```
 
+## Preserved hostnames
+
+`/preserved-hostnames` holds names orphan cleanup never deletes. An entry is a full name
+(`app.example.com`) or a pattern: `*.example.com` covers **every** name under example.com, not
+one wildcard record. `POST` returns 400 for entries that could never match, with a message that
+says why: a bare `*`, `@`, or a name without a dot (`www`).
+
+Creating a record with `preserved: true` (`POST /dns/records`, `POST /dns/records/multi-create`)
+stores the record's full name as the provider stored it (`@` becomes the zone name), never the
+name as typed. For a wildcard record nothing is stored and the response `message` says so: a
+record made by hand is never changed or removed by TrafegoDNS, and `*.zone` would protect the
+whole zone.
+
+On start, TrafegoDNS cleans up entries stored before this rule:
+- an entry that would become a wildcard (a bare `*`) is deleted;
+- an entry that exactly one record matches (`www` and only `www.example.com`) is rewritten to that
+  full name, or deleted when the full name is already preserved;
+- anything else (`@`, several zones, no record) is left, and explain warns about it on the
+  matching name. It never adds a `*.zone` pattern. Each change is in the audit log.
+
 ## API key scopes
 
 Besides `*`, `read` and `write`, an API key can hold resource scopes. A key with only scopes

@@ -619,15 +619,19 @@ function DNSRecordsTab() {
                   </div>
                 )}
               </div>
-              {/* Quick Preserve */}
+              {/* Quick Preserve (not for wildcard records: *.zone would preserve every name in the zone) */}
               <button
-                className="p-1.5 text-gray-400 hover:text-green-600 dark:hover:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20 rounded transition-colors"
+                className="p-1.5 text-gray-400 hover:text-green-600 dark:hover:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20 rounded transition-colors disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400"
                 onClick={(e) => {
                   e.stopPropagation();
                   preserveMutation.mutate(row.hostname);
                 }}
-                title="Preserve hostname (never delete)"
-                disabled={preserveMutation.isPending}
+                title={
+                  row.hostname.startsWith('*.')
+                    ? 'Preserving a wildcard record would preserve every name in the zone'
+                    : 'Preserve hostname (never delete)'
+                }
+                disabled={preserveMutation.isPending || row.hostname.startsWith('*.')}
               >
                 <Shield className="w-4 h-4" />
               </button>
@@ -2640,7 +2644,7 @@ function CreatePreservedHostnameModal({ isOpen, onClose }: CreatePreservedHostna
               />
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              Use *.domain.com for wildcard preservation of all subdomains
+              Enter the full name, such as app.example.com. *.example.com preserves every name under example.com, not one wildcard record.
             </p>
           </div>
           <div>
@@ -3278,7 +3282,7 @@ function CreateRecordModal({ isOpen, onClose, providers: allProviders }: CreateR
               </label>
             </div>
             <p className="mt-1 ml-6 text-xs text-gray-400">
-              Adds this hostname to the preserved list, protecting it from automatic cleanup.
+              Adds the record's full name to the preserved list, protecting it from automatic cleanup. Not needed for wildcard records: records made here are never removed automatically.
               Useful when Traefik also discovers this hostname and you want to keep it even if the container stops.
               Manually created records are not cleaned up by default.
             </p>

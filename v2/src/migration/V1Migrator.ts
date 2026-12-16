@@ -2,6 +2,7 @@
  * V1 Migrator
  * Handles migration from TrafegoDNS v1 to v2
  */
+import { preservedEntryProblem } from '../utils/preservedNames.js';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -346,6 +347,11 @@ export class V1Migrator {
 
     let imported = 0;
     for (const hostname of hostnames) {
+      const problem = preservedEntryProblem(hostname);
+      if (problem) {
+        this.logger.warn({ hostname }, `Skipped preserved hostname: ${problem}`);
+        continue;
+      }
       try {
         await db.insert(preservedHostnames).values({
           id: uuidv4(),

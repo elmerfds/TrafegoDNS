@@ -9,6 +9,8 @@ import { preservedHostnames } from '../../database/schema/index.js';
 import { eq } from 'drizzle-orm';
 import { ApiError, asyncHandler, setAuditContext } from '../middleware/index.js';
 import { z } from 'zod';
+import { preservedEntryProblem } from '../../utils/preservedNames.js';
+import { normalizeHostname } from '../../utils/hostnameExclusion.js';
 
 // Validation schemas
 const createPreservedHostnameSchema = z.object({
@@ -64,8 +66,9 @@ export const createPreservedHostname = asyncHandler(async (req: Request, res: Re
   const input = createPreservedHostnameSchema.parse(req.body);
   const db = getDatabase();
 
-  // Normalize hostname to lowercase
-  const hostname = input.hostname.toLowerCase();
+  const problem = preservedEntryProblem(input.hostname);
+  if (problem) throw ApiError.badRequest(problem);
+  const hostname = normalizeHostname(input.hostname);
 
   // Check for duplicate
   const [existing] = await db

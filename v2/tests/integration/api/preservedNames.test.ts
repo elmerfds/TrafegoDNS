@@ -1,0 +1,92 @@
+/**
+ * Preserved hostnames: entries that could never match are refused, and creating a record with
+ * "preserve" ticked stores the record's full name, or nothing for a wildcard record.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import { v4 as uuid } from 'uuid';
+import { createTestApp, login, type TestContext } from '../../helpers/testApp.js';
+
+let ctx: TestContext;
+let token: string;
+const providerId = uuid();
+const auth = () => ({ Authorization: `Bearer ${token}` });
+
+beforeAll(async () => {
+  ctx = await createTestApp();
+  token = (await login(ctx.app)).token;
+  const { getDatabase } = await import('../../../src/database/connection.js');
+  const { providers } = await import('../../../src/database/schema/index.js');
+  const now = new Date();
+  await getDatabase().insert(providers).values({ id: providerId, name: 'cf', type: 'cloudflare', credentials: '{}', createdAt: now, updatedAt: now });
+  // A provider stub that, like the real ones, stores full names ("*" -> "*.example.com", "@" -> "example.com")
+  const full = (n: string) => (n === '@' ? 'example.com' : n.endsWith('.example.com') || n === 'example.com' ? n : `${n}.example.com`);
+  const provider = {
+    getProviderId: () => providerId,
+    getProviderName: () => 'cf',
+    getRecordsFromCache: async () => [],
+    findRecordInCache: () => undefined,
+    createRecord: async (r: { type: string; name: string; content: string }) => ({ id: uuid(), type: r.type, name: full(r.name.toLowerCase()), content: r.content, ttl: 1, proxied: false }),
+  };
+  const { container, ServiceTokens } = await import('../../../src/core/ServiceContainer.js');
+  container.registerInstance(ServiceTokens.DNS_MANAGER, {
+    getProvider: (id: string) => (id === providerId ? provider : undefined),
+    getDefaultProvider: () => provider,
+  } as never);
+});
+afterAll(async () => { await ctx?.cleanup(); });
+
+const preservedList = async () =>
+  ((await request(ctx.app).get('/api/v1/preserved-hostnames').set(auth())).body.data as Array<{ hostname: string }>).map((p) => p.hostname).sort();
+
+describe('POST /preserved-hostnames', () => {
+  it('refuses "*", "@" and names without a dot, saying why', async () => {
+    for (const [hostname, msg] of [['*', /bare "\*" matches nothing/], ['@', /zone name itself/], ['www', /not a full name/]] as const) {
+      const res = await request(ctx.app).post('/api/v1/preserved-hostnames').set(auth()).send({ hostname });
+      expect(res.status).toBe(400);
+      expect(res.body.error.message).toMatch(msg);
+    }
+  });
+  it('accepts full names and *.domain patterns', async () => {
+    expect((await request(ctx.app).post('/api/v1/preserved-hostnames').set(auth()).send({ hostname: 'Keep.Example.com.' })).status).toBe(201);
+    expect((await request(ctx.app).post('/api/v1/preserved-hostnames').set(auth()).send({ hostname: '*.admin.example.com' })).status).toBe(201);
+    expect(await preservedList()).toEqual(['*.admin.example.com', 'keep.example.com']);
+  });
+});
+
+describe('creating a record with preserve ticked', () => {
+  it('stores the full name, "@" as the zone apex', async () => {
+    expect((await request(ctx.app).post('/api/v1/dns/records').set(auth()).send({ type: 'A', name: 'app', content: '192.0.2.1', preserved: true })).status).toBe(201);
+    expect((await request(ctx.app).post('/api/v1/dns/records').set(auth()).send({ type: 'TXT', name: '@', content: 'v=spf1 -all', preserved: true })).status).toBe(201);
+    const list = await preservedList();
+    expect(list).toContain('app.example.com');
+    expect(list).toContain('example.com');
+    expect(list).not.toContain('app');
+    expect(list).not.toContain('@');
+  });
+
+  it('stores nothing for a wildcard record and says it is already protected', async () => {
+    const before = await preservedList();
+    const res = await request(ctx.app).post('/api/v1/dns/records').set(auth()).send({ type: 'CNAME', name: '*', content: 'example.com', preserved: true });
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatch(/wildcard record made by hand is never changed or removed/);
+    expect(await preservedList()).toEqual(before);
+  });
+
+  it('multi-provider create does the same: full names, never "*" or "*.zone"', async () => {
+    const res = await request(ctx.app).post('/api/v1/dns/records/multi-create').set(auth()).send({
+      baseHostname: '*', type: 'CNAME', content: 'example.com', preserved: true, providers: [{ providerId }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatch(/wildcard record made by hand/);
+    const list = await preservedList();
+    expect(list).not.toContain('*');
+    expect(list).not.toContain('*.example.com');
+    const res2 = await request(ctx.app).post('/api/v1/dns/records/multi-create').set(auth()).send({
+      baseHostname: 'nas', type: 'A', content: '192.0.2.9', preserved: true, providers: [{ providerId }],
+    });
+    expect(res2.status).toBe(201);
+    expect(await preservedList()).toContain('nas.example.com');
+    expect(await preservedList()).not.toContain('nas');
+  });
+});

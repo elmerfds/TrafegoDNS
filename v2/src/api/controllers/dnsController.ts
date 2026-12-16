@@ -20,6 +20,7 @@ import {
   importRecordSchema,
 } from '../validation.js';
 import type { DNSManager } from '../../services/DNSManager.js';
+import { preservedNameForCreatedRecord, WILDCARD_ALREADY_PROTECTED } from '../../utils/preservedNames.js';
 
 /**
  * Escape SQLite LIKE pattern special characters (%, _, \) to prevent
@@ -222,9 +223,13 @@ export const createRecord = asyncHandler(async (req: Request, res: Response) => 
     updatedAt: now,
   });
 
-  // Add to preserved hostnames if requested
-  if (input.preserved) {
-    const hostname = input.name.toLowerCase();
+  // Add to preserved hostnames if requested: the record's full name (as the provider
+  // stored it), never the name as typed; nothing for a wildcard record
+  let preservedNote: string | undefined;
+  const preservedName = input.preserved ? preservedNameForCreatedRecord(providerRecord.name) : null;
+  if (input.preserved && !preservedName) preservedNote = WILDCARD_ALREADY_PROTECTED;
+  if (preservedName) {
+    const hostname = preservedName;
     const [existing] = await db
       .select()
       .from(preservedHostnames)
@@ -254,6 +259,7 @@ export const createRecord = asyncHandler(async (req: Request, res: Response) => 
   res.status(201).json({
     success: true,
     data: record,
+    ...(preservedNote ? { message: preservedNote } : {}),
   });
 });
 
@@ -368,14 +374,16 @@ export const multiCreateRecord = asyncHandler(async (req: Request, res: Response
   }
 
   // Handle preserved hostnames
+  let preservedNote: string | undefined;
   if (input.preserved && results.some(r => r.status === 'created')) {
     const now = new Date();
+    // The full names the providers stored, never the names as typed; nothing for wildcard records
     const hostnamesToPreserve = new Set<string>();
-    hostnamesToPreserve.add(input.baseHostname.toLowerCase());
     for (const r of results) {
-      if (r.status === 'created') {
-        hostnamesToPreserve.add(r.hostname.toLowerCase());
-      }
+      if (r.status !== 'created' || !r.record) continue;
+      const name = preservedNameForCreatedRecord(r.record.name);
+      if (name) hostnamesToPreserve.add(name);
+      else preservedNote = WILDCARD_ALREADY_PROTECTED;
     }
 
     for (const hostname of hostnamesToPreserve) {
@@ -419,7 +427,8 @@ export const multiCreateRecord = asyncHandler(async (req: Request, res: Response
     data: { total: input.providers.length, created, failed, duplicates, results },
     message: `Created ${created}/${input.providers.length} records` +
       (failed > 0 ? `, ${failed} failed` : '') +
-      (duplicates > 0 ? `, ${duplicates} duplicates` : ''),
+      (duplicates > 0 ? `, ${duplicates} duplicates` : '') +
+      (preservedNote ? `. ${preservedNote}` : ''),
   });
 });
 
