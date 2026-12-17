@@ -98,6 +98,16 @@ export function Sidebar() {
         })}
       </nav>
 
+      {/* The new UI is being built at /next; this stays until it replaces this one */}
+      <div className="px-4 pb-3">
+        <Link
+          to="/next"
+          className="block px-3 py-2 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-white/5 transition-colors"
+        >
+          Try the new UI
+        </Link>
+      </div>
+
       {/* User section */}
       <div className="flex-shrink-0 p-4 border-t border-white/10">
         <div className="flex items-center">
