@@ -39,11 +39,13 @@ describe('describeHostname', () => {
     const v = describeHostname(name(), NOW);
     expect([v.kind, v.group, v.label]).toEqual(['ok', 'ok', 'In sync']);
     expect(v.route.branches[0]).toEqual({ name: 'Cloudflare', sub: 'Written, proxied', kind: 'ok' });
+    expect(v.headline).toBe('Published to Cloudflare, proxied.');
   });
 
   it('flags a record changed at the provider for attention', () => {
     const v = describeHostname(name({ targets: [target(cf, { state: 'drift', differences: ['content'] })] }), NOW);
     expect([v.kind, v.group, v.label]).toEqual(['att', 'need', 'Changed at Cloudflare']);
+    expect(v.headline).toBe('The record at Cloudflare no longer matches what TrafegoDNS wants: the value differs.');
   });
 
   it('puts a failed write above drift', () => {
@@ -96,6 +98,7 @@ describe('describeHostname', () => {
     }), NOW);
     expect(v.route.branches.map((b) => b.kind)).toEqual(['ok', 'no']);
     expect([v.route.hub, v.route.hubSub]).toEqual(['Rule', '*.home.example.com']);
+    expect(v.headline).toBe('Published to dns29, proxied. A rule keeps it off Cloudflare.');
   });
 
   it('labels tunnel names and adds the tunnel branch', () => {
@@ -114,6 +117,14 @@ describe('describeHostname', () => {
       }],
     }), NOW);
     expect([v.kind, v.group, v.label, v.source]).toEqual(['ok', 'ok', 'Preserved', 'Added by hand']);
+  });
+});
+
+describe('names with nowhere to go', () => {
+  it('ends the route at a blocked branch when no provider covers the zone', () => {
+    const v = describeHostname(name({ decision: 'no_provider', targets: [] }), NOW);
+    expect([v.kind, v.label]).toEqual(['bad', 'No provider for this zone']);
+    expect(v.route.branches).toEqual([{ name: 'No provider', sub: 'for this zone', kind: 'no' }]);
   });
 });
 

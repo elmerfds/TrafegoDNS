@@ -22,6 +22,8 @@ export interface HostnameView {
   kind: Kind;
   group: Group;
   label: string;
+  /** One or two plain sentences on why the name is where it is. */
+  headline: string;
   provider: string;
   mono: string;
   route: {
@@ -157,6 +159,32 @@ function statusOf(h: HostnameExplanation, now: number): { kind: Kind; label: str
   return { kind: 'ok', label: 'In sync' };
 }
 
+function listOf(names: string[]): string {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+const DIFF_WORDS: Record<string, string> = { type: 'type', content: 'value', ttl: 'TTL', proxied: 'proxy setting' };
+
+function headlineOf(h: HostnameExplanation, kind: Kind): string {
+  const pub = h.targets.filter((t) => t.decision === 'publish');
+  const kept = h.targets.filter((t) => t.decision === 'not_allowed').map((t) => providerName(t.provider));
+  const keptLine = kept.length ? ` A rule keeps it off ${listOf(kept)}.` : '';
+  const drift = pub.find((t) => t.state === 'drift');
+  if (drift) {
+    const what = (drift.differences ?? []).map((d) => DIFF_WORDS[d] ?? d);
+    return `The record at ${providerName(drift.provider)} no longer matches what TrafegoDNS wants${what.length ? `: the ${listOf(what)} differ${what.length === 1 ? 's' : ''}` : ''}.`;
+  }
+  if (h.decision === 'tunnel' && h.tunnel) {
+    return `Reached through the ${h.tunnel.name} tunnel, so no port needs to be open. The tunnel sends it to ${h.tunnel.service}.`;
+  }
+  if (h.decision === 'published' && pub.length && kind !== 'bad') {
+    const proxied = pub.some((t) => t.expected?.proxied) ? ', proxied' : '';
+    return `Published to ${listOf(pub.map((t) => providerName(t.provider)))}${proxied}.${keptLine}`;
+  }
+  return h.reason;
+}
+
 export function describeHostname(h: HostnameExplanation, now: number = Date.now()): HostnameView {
   const { sub, zone } = splitZone(h);
   const source = sourceOf(h);
@@ -176,6 +204,10 @@ export function describeHostname(h: HostnameExplanation, now: number = Date.now(
     branches.push({ name: providerName(r.provider), sub: r.orphan ? 'Left over, cleanup pending' : 'Record on file', kind: r.orphan ? 'att' : 'off' });
   }
 
+  if (branches.length === 0 && (h.decision === 'no_provider' || h.decision === 'no_allowed_provider')) {
+    branches.push({ name: 'No provider', sub: h.decision === 'no_provider' ? 'for this zone' : 'the rules allow', kind: 'no' });
+  }
+
   return {
     hostname: h.hostname,
     sub,
@@ -184,6 +216,7 @@ export function describeHostname(h: HostnameExplanation, now: number = Date.now(
     kind: status.kind,
     group: status.kind === 'att' || status.kind === 'bad' ? 'need' : status.kind === 'off' ? 'off' : 'ok',
     label: status.label,
+    headline: headlineOf(h, status.kind),
     provider,
     mono,
     route: { src: source.src, srcSub: source.srcSub, ...hubOf(h), trunk: status.kind, branches: branches.slice(0, 4) },

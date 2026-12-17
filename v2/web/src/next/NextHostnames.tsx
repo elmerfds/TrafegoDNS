@@ -311,7 +311,7 @@ function Detail({ v }: { v: HostnameView }) {
           <span className={`pill ${v.kind}`}>{v.label}</span>
           <span className="prov"><span className="mono">{v.mono}</span>{v.provider}</span>
         </div>
-        <p className="muted" style={{ lineHeight: 1.55 }}>{h.reason}</p>
+        <p className="muted" style={{ lineHeight: 1.55 }}>{v.headline}</p>
         {h.warnings.length > 0 && (
           <ul className="note att" style={{ margin: 0, paddingLeft: 30, display: 'flex', flexDirection: 'column', gap: 4 }}>
             {h.warnings.map((w) => <li key={w}>{w}</li>)}
