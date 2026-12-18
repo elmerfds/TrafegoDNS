@@ -26,6 +26,9 @@ import {
   ProfilePage,
   ApiDocsPage,
 } from './pages';
+import { NextLayout } from './next/NextLayout';
+import { NextLogin } from './next/NextLogin';
+import { NextHostnames } from './next/NextHostnames';
 
 // Create query client
 const queryClient = new QueryClient({
@@ -71,6 +74,22 @@ const requireAdmin = () => {
   }
   if (user?.role !== 'admin') {
     throw redirect({ to: '/' });
+  }
+};
+
+// The new UI at /next uses its own sign-in page
+const requireAuthNext = () => {
+  const { isAuthenticated, authMode } = useAuthStore.getState();
+  if (authMode === 'none') return;
+  if (!isAuthenticated) {
+    throw redirect({ to: '/next/login' });
+  }
+};
+
+const requireGuestNext = () => {
+  const { isAuthenticated, authMode } = useAuthStore.getState();
+  if (authMode === 'none' || isAuthenticated) {
+    throw redirect({ to: '/next' });
   }
 };
 
@@ -155,9 +174,32 @@ const apiDocsRoute = createRoute({
   component: ApiDocsPage,
 });
 
+// New UI, built beside the current one until it replaces it
+const nextLoginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/next/login',
+  beforeLoad: requireGuestNext,
+  component: NextLogin,
+});
+
+const nextLayoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'next',
+  beforeLoad: requireAuthNext,
+  component: NextLayout,
+});
+
+const nextHostnamesRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next',
+  component: NextHostnames,
+});
+
 // Create route tree
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  nextLoginRoute,
+  nextLayoutRoute.addChildren([nextHostnamesRoute]),
   layoutRoute.addChildren([
     dashboardRoute,
     dnsRoute,
@@ -210,7 +252,8 @@ function AuthListener({ onReady }: { onReady: () => void }) {
     const handleLogout = () => {
       const { authMode } = useAuthStore.getState();
       if (authMode !== 'none') {
-        router.navigate({ to: '/login' });
+        const inNext = window.location.pathname === '/next' || window.location.pathname.startsWith('/next/');
+        router.navigate({ to: inNext ? '/next/login' : '/login' });
       }
     };
 
