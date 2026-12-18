@@ -1,15 +1,17 @@
 /**
  * Shell for the new UI: sidebar, appearance switch and the signed-in person.
- * Screens not rebuilt yet open in the current UI.
  */
 import type { ReactNode } from 'react';
-import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router';
+import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '../stores';
 import { hostnamesApi } from '../api/hostnames';
 import { Logo } from './Logo';
 import { useMode } from './theme';
 import { SYNC_KEY } from './keys';
+import { Toasts } from './ui';
+import { SearchPalette } from './NextSearch';
+import { useSearch } from './searchStore';
 import './next.css';
 
 
@@ -17,6 +19,7 @@ const ic = { width: 17, height: 17, viewBox: '0 0 24 24', fill: 'none', stroke: 
 
 const Icons = {
   globe: <svg {...ic}><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" /></svg>,
+  rules: <svg {...ic}><path d="M4 5h16l-6 7v6l-4 2v-8z" /></svg>,
   records: <svg {...ic}><path d="M4 6h16M4 12h16M4 18h10" /></svg>,
   providers: <svg {...ic}><rect x="3" y="4" width="18" height="6" rx="2" /><rect x="3" y="14" width="18" height="6" rx="2" /></svg>,
   tunnels: <svg {...ic}><path d="M4 20V11a8 8 0 0 1 16 0v9" /><path d="M9 20v-6a3 3 0 0 1 6 0v6" /></svg>,
@@ -27,10 +30,9 @@ const Icons = {
   code: <svg {...ic}><path d="M8 6l-5 6 5 6M16 6l5 6-5 6" /></svg>,
 };
 
-interface Item { label: string; to: string; icon: ReactNode; built?: boolean; admin?: boolean; count?: number }
+interface Item { label: string; to: string; icon: ReactNode; admin?: boolean; count?: number }
 
 export function NextLayout() {
-  const { pathname } = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const { dark, setMode } = useMode();
@@ -40,19 +42,20 @@ export function NextLayout() {
 
   const groups: Array<{ title: string; items: Item[] }> = [
     { title: 'DNS', items: [
-      { label: 'Hostnames', to: '/next', icon: Icons.globe, built: true, count: names?.length },
-      { label: 'Records', to: '/dns', icon: Icons.records },
-      { label: 'Providers', to: '/providers', icon: Icons.providers },
+      { label: 'Hostnames', to: '/next', icon: Icons.globe, count: names?.length },
+      { label: 'Records', to: '/next/records', icon: Icons.records },
+      { label: 'Rules', to: '/next/rules', icon: Icons.rules },
+      { label: 'Providers', to: '/next/providers', icon: Icons.providers },
     ] },
     { title: 'Automation', items: [
-      { label: 'Tunnels', to: '/tunnels', icon: Icons.tunnels },
-      { label: 'Webhooks', to: '/webhooks', icon: Icons.webhooks },
-      { label: 'Activity', to: '/logs', icon: Icons.activity, admin: true },
+      { label: 'Tunnels', to: '/next/tunnels', icon: Icons.tunnels },
+      { label: 'Webhooks', to: '/next/webhooks', icon: Icons.webhooks },
+      { label: 'Activity', to: '/next/activity', icon: Icons.activity, admin: true },
     ] },
     { title: 'Account', items: [
-      { label: 'Users', to: '/users', icon: Icons.users, admin: true },
-      { label: 'Settings', to: '/settings', icon: Icons.settings },
-      { label: 'API reference', to: '/api-docs', icon: Icons.code },
+      { label: 'Users', to: '/next/users', icon: Icons.users, admin: true },
+      { label: 'Settings', to: '/next/settings', icon: Icons.settings },
+      { label: 'API reference', to: '/next/api-docs', icon: Icons.code },
     ] },
   ];
 
@@ -74,8 +77,7 @@ export function NextLayout() {
                   <Link
                     key={i.to}
                     to={i.to}
-                    aria-current={i.built && pathname === i.to ? 'page' : undefined}
-                    title={i.built ? undefined : 'Not rebuilt yet, so this opens the current UI'}
+                    activeOptions={{ exact: true, includeSearch: false }}
                   >
                     {i.icon}{i.label}
                     {i.count !== undefined && <span className="cnt">{i.count}</span>}
@@ -91,7 +93,7 @@ export function NextLayout() {
               <button type="button" className={dark ? 'on' : ''} aria-pressed={dark} onClick={() => setMode('dark')}>Dark</button>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Link to="/profile" className="me" style={{ flex: 1, minWidth: 0 }}>
+              <Link to="/next/profile" className="me" style={{ flex: 1, minWidth: 0 }}>
                 <span className="avatar" aria-hidden="true">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>
                 </span>
@@ -107,6 +109,8 @@ export function NextLayout() {
           </div>
         </aside>
         <div className="main"><Outlet /></div>
+        <Toasts />
+        <SearchPalette />
       </div>
     </div>
   );
@@ -116,6 +120,8 @@ export function NextLayout() {
 export function TopBar({ crumb, title, subtitle, children }: { crumb: string; title: string; subtitle?: ReactNode; children?: ReactNode }) {
   const { dark, setMode } = useMode();
   const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  const openSearch = useSearch((s) => s.open);
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   return (
     <header className="top">
       <div style={{ flex: '1 1 360px', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
@@ -126,6 +132,11 @@ export function TopBar({ crumb, title, subtitle, children }: { crumb: string; ti
         </div>
       </div>
       {children}
+      <button type="button" className="search" onClick={openSearch} aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'} style={{ minWidth: 0, cursor: 'pointer', font: 'inherit', color: 'var(--t3)' }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+        <span>Search</span>
+        <kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
+      </button>
       <button type="button" className="btn icon" aria-label={label} title={label} onClick={() => setMode(dark ? 'light' : 'dark')}>
         {dark
           ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>

@@ -1,0 +1,25 @@
+/* Settings screen. Scoped under .tx; colours come from the shared variables. */
+.tx .st-wrap { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.tx .st-nav { flex: 0 0 188px; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.tx .st-nav .tab { text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tx .st-nav .tab:focus-visible, .tx .st-row button:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; }
+.tx .st-nav .mark { width: 7px; height: 7px; border-radius: 99px; background: var(--att); }
+.tx .st-panel { flex: 999 1 460px; min-width: 0; overflow: clip; }
+.tx .st-head { padding: 18px 20px; border-bottom: 1px solid var(--line2); }
+.tx .st-sub { padding: 12px 20px 0; font-size: 13px; color: var(--t3); border-top: 1px solid var(--line2); }
+.tx .st-row { display: flex; gap: 20px; align-items: center; padding: 16px 20px; border-top: 1px solid var(--line2); flex-wrap: wrap; }
+.tx .st-head + .st-row, .tx .st-sub + .st-row { border-top: 0; }
+.tx .st-row.dirty { background: var(--att-bg); }
+.tx .st-info { flex: 1 1 280px; min-width: 0; }
+.tx .st-ctl { flex: 0 1 280px; min-width: 200px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.tx .st-ctl.sw-ctl { flex: 0 0 auto; min-width: 0; align-items: flex-end; }
+.tx .st-num { display: flex; align-items: center; gap: 8px; }
+.tx .st-num .inp { text-align: right; }
+.tx .st-unit { color: var(--t3); white-space: nowrap; }
+.tx .st-bar { position: sticky; bottom: 0; display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; padding: 14px 20px; border-top: 1px solid var(--line2); background: var(--card); }
+.tx .st-bar .msg { margin-right: auto; font-size: 13px; color: var(--t3); }
+.tx .st-bar.on .msg { color: var(--t1); }
+.tx .st-side { flex: 1 1 300px; max-width: 420px; box-sizing: border-box; padding: 22px; display: flex; flex-direction: column; gap: 16px; }
+.tx .st-line { height: 8px; border-radius: 99px; background: var(--att); }
+.tx .st-line.off { background: var(--line); }
+@media (max-width: 900px) { .tx .st-nav { flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; } .tx .st-side { max-width: none; } }

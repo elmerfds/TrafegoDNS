@@ -3,6 +3,8 @@
  * route it took through your rules and what public DNS answers for it right now.
  */
 import { useMemo, useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { urlParam } from './urlParam';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { isAxiosError } from 'axios';
@@ -30,8 +32,8 @@ export function NextHostnames() {
   const { user } = useAuthStore();
   const canSync = user?.role !== 'readonly';
   const [filter, setFilter] = useState<Filter>('all');
-  const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState(() => urlParam('q'));
+  const [selected, setSelected] = useState<string | null>(() => urlParam('q') || null);
 
   const list = useQuery({ queryKey: ['next', 'hostnames'], queryFn: hostnamesApi.list, refetchInterval: 30_000 });
   const views = useMemo(() => (list.data ?? []).map((h) => describeHostname(h)), [list.data]);
@@ -338,7 +340,7 @@ function Detail({ v }: { v: HostnameView }) {
             {pub.isFetching ? 'Checking' : 'Check public DNS again'}
           </button>
         )}
-        <a className="btn" href="/dns" title="Opens the current UI">Open records</a>
+        <Link className="btn" to="/next/records" search={{ q: h.hostname }}>Open records</Link>
       </div>
     </aside>
   );
