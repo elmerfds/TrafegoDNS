@@ -1,0 +1,31 @@
+/* Search palette (design G). Scoped under .tx. The palette renders in a portal on document.body,
+   so its wrapper carries its own .tx class and theme. */
+.tx.sx-wrap { position: fixed; inset: 0; z-index: 60; min-height: 0; background: rgba(10, 11, 14, .45); backdrop-filter: blur(2px); display: flex; justify-content: center; align-items: flex-start; padding: 80px 16px 16px; box-sizing: border-box; }
+.tx .sx-dlg { width: min(940px, 100%); max-height: calc(100vh - 110px); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .45); }
+.tx .sx-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line2); }
+.tx .sx-input { border: 0; padding: 0; font-size: 17px; background: transparent; min-height: 28px; }
+.tx .sx-input:focus { border: 0; }
+.tx .sx-input:focus-visible { outline: none; }
+.tx .sx-count { font-size: 13px; white-space: nowrap; }
+.tx .sx-scopes { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+.tx .sx-body { display: flex; min-height: 0; height: 430px; flex: 1 1 auto; }
+.tx .sx-list { flex: 1 1 50%; min-width: 0; padding: 8px; border-right: 1px solid var(--line2); display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.tx .sx-group { font-size: 12px; color: var(--t3); padding: 8px 10px 4px; }
+.tx .sx-opt { cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 9px; }
+.tx .sx-opt.on { background: var(--sel); }
+.tx .sx-glyph { width: 44px; flex-shrink: 0; display: flex; justify-content: center; }
+.tx .sx-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.tx .sx-mark { background: var(--att-bg); color: inherit; border-radius: 3px; }
+.tx .sx-prev { flex: 1 1 50%; min-width: 0; overflow-y: auto; }
+.tx .sx-pane { padding: 20px; display: flex; flex-direction: column; gap: 14px; min-height: 100%; box-sizing: border-box; }
+.tx .sx-branches { margin: 0; padding: 12px 14px; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.tx .sx-branches li { display: flex; align-items: baseline; gap: 8px; }
+.tx .sx-kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.tx .sx-kv dt { color: var(--t3); }
+.tx .sx-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tx .sx-foot { display: flex; gap: 18px; padding: 10px 18px; border-top: 1px solid var(--line2); font-size: 12px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .tx.sx-wrap { padding-top: 24px; }
+  .tx .sx-prev { display: none; }
+  .tx .sx-list { border-right: 0; }
+}

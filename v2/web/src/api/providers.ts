@@ -56,6 +56,8 @@ export interface CreateProviderInput {
   settings?: Record<string, unknown>;
   isDefault?: boolean;
   enabled?: boolean;
+  /** Public, authoritative DNS? null or absent: decided by provider type. */
+  publicDns?: boolean | null;
 }
 
 export interface UpdateProviderInput {
@@ -64,6 +66,8 @@ export interface UpdateProviderInput {
   settings?: Record<string, unknown>;
   isDefault?: boolean;
   enabled?: boolean;
+  /** Public, authoritative DNS? null: decided by provider type. */
+  publicDns?: boolean | null;
 }
 
 export interface TestProviderResult {
