@@ -36,6 +36,20 @@ function isSecureContext(): boolean {
   return _secureFlag;
 }
 
+const RETURN_COOKIE = 'oidc_return';
+
+/**
+ * Accept only a path on this site to return to after sign-in: it starts with a
+ * single "/" (not "//" or "/\\", which browsers treat as another host) and holds no
+ * backslashes or control characters. Anything else gives null, meaning "/".
+ */
+export function safeReturnTo(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 512) return null;
+  if (!value.startsWith('/') || value.startsWith('//')) return null;
+  if (/[\\\u0000-\u001f\u007f]/.test(value)) return null;
+  return value;
+}
+
 /**
  * GET /auth/oidc/login
  * Redirects the user to the OIDC provider's authorization endpoint
@@ -56,6 +70,20 @@ export async function oidcLogin(req: Request, res: Response): Promise<void> {
       path: '/api/v1/auth/oidc',
     });
 
+    // Where to land after sign-in, e.g. /next for the new UI
+    const returnTo = safeReturnTo(req.query.returnTo);
+    if (returnTo) {
+      res.cookie(RETURN_COOKIE, returnTo, {
+        httpOnly: true,
+        secure: isSecureContext(),
+        sameSite: 'lax',
+        maxAge: 5 * 60 * 1000,
+        path: '/api/v1/auth/oidc',
+      });
+    } else {
+      res.clearCookie(RETURN_COOKIE, { path: '/api/v1/auth/oidc' });
+    }
+
     res.redirect(302, url);
   } catch (error) {
     logger.error({ error }, 'Failed to initiate OIDC login');
@@ -74,6 +102,9 @@ export async function oidcCallback(req: Request, res: Response): Promise<void> {
     // Read and clear state cookie
     const expectedState = req.cookies?.oidc_state as string | undefined;
     res.clearCookie('oidc_state', { path: '/api/v1/auth/oidc' });
+    // Checked again here: the cookie is ours, but never trust it as a redirect target unchecked
+    const returnTo = safeReturnTo(req.cookies?.[RETURN_COOKIE]) ?? '/';
+    res.clearCookie(RETURN_COOKIE, { path: '/api/v1/auth/oidc' });
 
     // Never log the query itself: it carries the one-time authorization code
     logger.debug(
@@ -150,8 +181,8 @@ export async function oidcCallback(req: Request, res: Response): Promise<void> {
 
     logger.info({ userId: oidcUser.id, username: oidcUser.username, isNewUser: oidcUser.isNewUser }, 'OIDC login successful');
 
-    // Redirect to frontend
-    res.redirect('/');
+    // Redirect to frontend, back where sign-in started
+    res.redirect(returnTo);
   } catch (error) {
     // Log security event
     void securityLogService.logEvent({

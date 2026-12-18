@@ -78,11 +78,29 @@ describe('describeHostname', () => {
       decision: 'not_seen', seen: false, origins: [], targets: [],
       otherRecords: [{
         id: 'r1', type: 'A', content: '192.0.2.1', ttl: 1, proxied: null, managed: true, source: 'discovered',
-        ownership: 'managed', lastSyncedAt: null, removal: null, provider: cf,
+        ownership: 'adopted', lastSyncedAt: null, removal: null, provider: cf,
         orphan: { orphanedAt: '2026-12-17T11:00:00Z', actAt: '2026-12-17T14:00:00Z', action: 'release' },
       }],
     }), NOW);
     expect(v.label).toBe('Handing back in 2 h');
+  });
+
+  it('shows a record a new rule forbids as leaving, though it sits on its not_allowed target', () => {
+    const v = describeHostname(name({
+      targets: [
+        target(lan),
+        target(cf, {
+          decision: 'not_allowed', pattern: '*.home.example.com', state: 'not_applicable', outcome: null,
+          record: {
+            id: 'r9', type: 'CNAME', content: 'example.com', ttl: 1, proxied: true, managed: true, source: 'traefik',
+            ownership: 'managed', lastSyncedAt: null, orphan: null,
+            removal: { pattern: '*.home.example.com', since: '2026-12-17T11:50:00Z', removeAt: '2026-12-17T12:10:00Z', keptBecause: null },
+          },
+        }),
+      ],
+      policy: { excludedBy: null, onlyTo: { patterns: ['*.home.example.com'], providers: [lan] }, excludedFrom: [], preservedBy: null, override: null },
+    }), NOW);
+    expect([v.kind, v.label]).toEqual(['att', 'Leaving Cloudflare in 10 min']);
   });
 
   it('shows excluded names as not published, with the exclusion as the hub', () => {
