@@ -418,6 +418,20 @@ function explain(name: string, trace: HostnameTrace | undefined, ctx: Context): 
     warnings.push(`A provider rule (${t.pattern}) forbids the tunnel's provider for this name. TrafegoDNS will remove its tunnel route and CNAME at ${t.removeAt}, if the name is published at a provider the rules allow by then.`);
   }
   const preservedBy = matchPattern(name, ctx.preserved);
+  // A preserved entry that is not a full name ("www") matches nothing; the start-up clean-up
+  // leaves it when it cannot tell which record was meant
+  // ("app.home" in zone example.com is the same mistake with a dot in it)
+  const zones = [...ctx.providers.values()].map((p) => p.zone).filter((z): z is string => !!z);
+  const relative = ctx.preserved.find(
+    (p) =>
+      !p.startsWith('*') &&
+      name.startsWith(`${p}.`) &&
+      !zones.some((z) => p === z || p.endsWith(`.${z}`)) &&
+      !ctx.records.some((r) => r.name.toLowerCase() === p)
+  );
+  if (relative && !preservedBy) {
+    warnings.push(`The preserved entry "${relative}" is not a full name, so it does not protect ${name}. Preserve "${name}" instead, and remove "${relative}".`);
+  }
   const overrideRow =
     ctx.overrides.find((o) => o.enabled && o.hostname === name) ??
     ctx.overrides.find((o) => o.enabled && matchPattern(name, [o.hostname]) !== null);
