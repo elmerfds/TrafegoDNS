@@ -115,7 +115,12 @@ function hubOf(h: HostnameExplanation): { hub: string; hubSub: string } {
 }
 
 function statusOf(h: HostnameExplanation, now: number): { kind: Kind; label: string } {
-  const pending = h.otherRecords.find((r) => r.orphan?.actAt || (r.removal && !r.removal.keptBecause));
+  // A record at a provider a rule now forbids sits on its not_allowed target, not in otherRecords
+  const candidates = [
+    ...h.targets.flatMap((t) => (t.record ? [{ ...t.record, provider: t.provider }] : [])),
+    ...h.otherRecords,
+  ];
+  const pending = candidates.find((r) => r.orphan?.actAt || (r.removal && !r.removal.keptBecause));
   const removal = (): { kind: Kind; label: string } | null => {
     if (!pending) return null;
     if (pending.orphan?.actAt) {
