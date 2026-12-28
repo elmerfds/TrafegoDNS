@@ -1,0 +1,15 @@
+/* Rules screen (design G). Scoped under .tx like every other new-UI stylesheet. */
+.tx .chk { width: 16px; height: 16px; margin: 0; accent-color: var(--t1); cursor: pointer; }
+.tx .kv { display: grid; grid-template-columns: max-content 1fr; gap: 10px 16px; margin: 0; }
+.tx .kv dt { color: var(--t3); }
+.tx .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tx .sect td { padding: 16px 16px 6px; border-top: 0; }
+.tx .rtest-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.tx .rtest-steps li { display: flex; gap: 10px; align-items: baseline; }
+.tx .rlink { all: unset; cursor: pointer; font-weight: 500; overflow-wrap: anywhere; }
+.tx .rlink:focus-visible { outline: 2px solid var(--t1); outline-offset: 2px; border-radius: 4px; }
+.tx .scope { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.tx .scope input { margin-top: 3px; accent-color: var(--t1); }
+.tx .provgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; padding: 12px; }
+.tx .provgrid label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.tx .provgrid input { accent-color: var(--t1); }
