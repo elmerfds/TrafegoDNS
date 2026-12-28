@@ -4,7 +4,7 @@
 # ============================================
 # Stage 1: Build dependencies
 # ============================================
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS deps
 
 WORKDIR /app
 
@@ -20,9 +20,12 @@ RUN npm ci --omit=dev
 # ============================================
 # Stage 2: Build the application
 # ============================================
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
+
+# Native modules (better-sqlite3) have no prebuilt binary for this Node on Alpine, so they compile
+RUN apk add --no-cache python3 make g++
 
 # Copy package files
 COPY package*.json ./
@@ -47,7 +50,7 @@ RUN npm run build
 # ============================================
 # Stage 3: Production image
 # ============================================
-FROM node:20-alpine AS production
+FROM node:24-alpine AS production
 
 # Install s6-overlay with architecture detection
 ARG S6_OVERLAY_VERSION=3.1.6.2
