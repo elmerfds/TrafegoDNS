@@ -82,3 +82,34 @@ describe('GET /dns/records filtering', () => {
     expect(names).toEqual([...names].sort().reverse());
   });
 });
+
+describe('GET /dns/records/export follows the list filters', () => {
+  const exported = async (q: Record<string, string>) => {
+    const res = await request(ctx.app).get('/api/v1/dns/records/export').query(q).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    return (res.body.data.records as Array<{ hostname: string }>).map((r) => r.hostname).sort();
+  };
+
+  it('gives the same names as the list for each filter', async () => {
+    for (const q of [{ status: 'orphaned' }, { zone: '_acme.example.com' }, { source: 'api' }, { search: '100%_' }, { managed: 'false' }, { type: 'TXT' }]) {
+      expect(await exported(q)).toEqual(await list({ ...q, limit: '100' }));
+    }
+  });
+
+  it('combines filters, and exports everything with none', async () => {
+    expect(await exported({ zone: 'example.com', status: 'orphaned' })).toEqual(['old.example.com']);
+    expect(await exported({})).toHaveLength(8);
+  });
+
+  it('rejects a filter value the list would reject', async () => {
+    const res = await request(ctx.app).get('/api/v1/dns/records/export').query({ status: 'gone' }).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(400);
+  });
+
+  it('still makes a CSV', async () => {
+    const res = await request(ctx.app).get('/api/v1/dns/records/export').query({ format: 'csv', status: 'orphaned' }).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.text.split('\n')).toHaveLength(2);
+    expect(res.text).toContain('old.example.com');
+  });
+});

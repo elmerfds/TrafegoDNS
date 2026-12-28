@@ -187,6 +187,11 @@ export const dnsRecordFilterSchema = z.object({
   direction: z.enum(['asc', 'desc']).optional().default('asc'),
 }).merge(paginationSchema);
 
+// Export takes the same filters as the list (no paging), plus the file format
+export const exportRecordsSchema = dnsRecordFilterSchema
+  .omit({ page: true, limit: true, orderBy: true, direction: true })
+  .extend({ format: z.enum(['json', 'csv']).optional().default('json') });
+
 // Schema for toggling managed status
 export const toggleManagedSchema = z.object({
   managed: z.boolean(),

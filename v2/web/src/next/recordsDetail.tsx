@@ -108,7 +108,7 @@ export function RecordDetail({ record: r, provider, graceMinutes, now, canWrite,
       )}
       {canWrite && !r.managed && (
         <p className="faint" style={{ fontSize: 13, lineHeight: 1.5 }}>
-          Managing a record lets TrafegoDNS keep it in sync and delete it when its name stops being used.
+          Letting TrafegoDNS manage it marks the record as TrafegoDNS's and nothing more: it is not changed or deleted now, and clean-up won’t remove it later, because only records made for containers are cleaned up.
         </p>
       )}
     </aside>

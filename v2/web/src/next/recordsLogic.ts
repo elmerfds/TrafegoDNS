@@ -152,7 +152,11 @@ export function ownershipText(r: DNSRecord): { label: string; detail: string } {
   if (r.ownership === 'adopted') {
     return { label: 'Adopted', detail: 'It existed before TrafegoDNS. TrafegoDNS keeps it in sync and leaves it in place if its name stops being used.' };
   }
-  return { label: 'Managed', detail: 'TrafegoDNS created it and keeps it in sync. It deletes the record when its name stops being used.' };
+  // Clean-up only looks at records made for containers (source traefik); a record handed over by hand is never cleaned up
+  if (r.source !== 'traefik') {
+    return { label: 'Managed', detail: 'TrafegoDNS manages it. Clean-up never deletes it, because only records made for containers are cleaned up.' };
+  }
+  return { label: 'Managed', detail: 'TrafegoDNS created it for a container and keeps it in sync. It deletes the record when its name stops being used.' };
 }
 
 // ---------------------------------------------------------------- Listing
@@ -502,16 +506,35 @@ export function exportFileName(format: 'json' | 'csv', now: Date): string {
   return `dns-records-${now.toISOString().slice(0, 10)}.${format}`;
 }
 
-/** Exports follow these filters; say so before a person downloads. */
-export function exportScopeText(s: Pick<ListState, 'scope' | 'providerId' | 'type'>, providerNames: Record<string, string>): string {
+/** The list's filters without paging or sort: an export gives exactly what the view shows. */
+export function exportFilters(s: ListState): Omit<DNSRecordFilters, 'page' | 'limit' | 'orderBy' | 'direction'> {
+  const f: DNSRecordFilters = toFilters(s);
+  delete f.page; delete f.limit; delete f.orderBy; delete f.direction;
+  return f;
+}
+
+/** Exports follow every filter in the view; say so before a person downloads. */
+export function exportScopeText(
+  s: Pick<ListState, 'scope' | 'providerId' | 'type' | 'zone' | 'source' | 'search'>,
+  providerNames: Record<string, string>,
+): string {
   const bits: string[] = [];
   if (s.scope === 'managed') bits.push('managed');
   if (s.scope === 'unmanaged') bits.push('unmanaged');
+  if (s.scope === 'orphaned') bits.push('orphaned');
   if (s.type !== 'all') bits.push(s.type);
   const what = `${bits.join(' ')} records`.trim();
   const where = s.providerId !== 'all' ? ` on ${providerNames[s.providerId] ?? 'the chosen provider'}` : ' on every provider';
-  return `Downloads ${what}${where}.`;
+  const more: string[] = [];
+  if (s.zone !== 'all') more.push(`in ${s.zone}`);
+  if (s.source !== 'all') more.push(`from ${SOURCE_WORDS[s.source] ?? s.source}`);
+  if (s.search.trim()) more.push(`matching “${s.search.trim()}”`);
+  return `Downloads ${what}${where}${more.length ? `, ${more.join(', ')}` : ''}.`;
 }
+
+const SOURCE_WORDS: Record<string, string> = {
+  traefik: 'containers', direct: 'container labels', api: 'the app or API', managed: 'records handed to TrafegoDNS', discovered: 'the provider',
+};
 
 /** Extend-grace choices, in minutes. */
 export const EXTEND_OPTIONS: Array<{ minutes: number; label: string }> = [

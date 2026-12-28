@@ -33,28 +33,15 @@ export function whoCanCall(e: Endpoint): string {
   return 'Anyone signed in';
 }
 
-/** Which key scope or permission opens this endpoint. Mirrors requirePermission in the server routes. */
-export function keyAccess(group: EndpointGroup, e: Endpoint): string {
+/** Which API keys open this endpoint. Mirrors the server's route middleware (kept in step by a test). */
+export function keyAccess(_group: EndpointGroup, e: Endpoint): string {
   if (e.auth === 'none') return 'No key needed';
-  if (e.permission === 'admin') return 'Keys cannot reach admin endpoints with read or write; only an admin key with full access';
-  const rw = e.method === 'GET' ? 'read' : 'write';
-  const p = e.path;
-  const sync = 'write or sync:write';
-  const map: Record<string, string> = {
-    Hostnames: e.method === 'POST' ? sync : 'read or hostnames:read',
-    'Excluded Hostnames': `${rw} or exclusions:${rw}`,
-    'Preserved Hostnames': `${rw} or preserved:${rw}`,
-    'Hostname Overrides': `${rw} or overrides:${rw}`,
-    Webhooks: `${rw} or webhooks:${rw}`,
-  };
-  if (map[group.name]) return map[group.name]!;
-  if (group.name === 'DNS Records') {
-    if (p === '/records/sync') return sync;
-    if (e.method === 'GET' && (p === '/records' || p === '/records/:id')) return 'read or records:read';
+  if (e.keys === 'none') return 'API keys cannot call this; sign in instead';
+  if (e.permission === 'admin') {
+    return `A key made by an admin, with ${e.method === 'GET' ? 'read' : 'write'} permission`;
   }
-  if (group.name === 'Providers' && e.method === 'GET' && p === '/') return 'read or providers:read';
-  if (e.permission === 'read' || e.permission === 'write') return e.permission;
-  return 'Any key';
+  if (e.permission) return [e.permission, ...(e.scopes ?? [])].join(' or ');
+  return e.keys === 'full' ? 'Any key not limited to specific scopes' : 'Any key';
 }
 
 export function answers(e: Endpoint): Array<{ code: string; text: string; tone: 'ok' | 'att' | 'bad' | 'off' }> {
