@@ -29,6 +29,16 @@ import {
 import { NextLayout } from './next/NextLayout';
 import { NextLogin } from './next/NextLogin';
 import { NextHostnames } from './next/NextHostnames';
+import { NextRecords } from './next/NextRecords';
+import { NextRules } from './next/NextRules';
+import { NextProviders } from './next/NextProviders';
+import { NextTunnels } from './next/NextTunnels';
+import { NextWebhooks } from './next/NextWebhooks';
+import { NextActivity } from './next/NextActivity';
+import { NextUsers } from './next/NextUsers';
+import { NextSettings } from './next/NextSettings';
+import { NextProfile } from './next/NextProfile';
+import { NextApiDocs } from './next/NextApiDocs';
 
 // Create query client
 const queryClient = new QueryClient({
@@ -193,13 +203,76 @@ const nextHostnamesRoute = createRoute({
   getParentRoute: () => nextLayoutRoute,
   path: '/next',
   component: NextHostnames,
+  remountDeps: ({ search }) => search,
+});
+
+const nextRecordsRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/records',
+  component: NextRecords,
+  remountDeps: ({ search }) => search,
+});
+
+const nextProvidersRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/providers',
+  component: NextProviders,
+  remountDeps: ({ search }) => search,
+});
+
+const nextTunnelsRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/tunnels',
+  component: NextTunnels,
+});
+
+const nextWebhooksRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/webhooks',
+  component: NextWebhooks,
+});
+
+const nextActivityRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/activity',
+  component: NextActivity,
+});
+
+const nextUsersRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/users',
+  component: NextUsers,
+});
+
+const nextSettingsRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/settings',
+  component: NextSettings,
+});
+
+const nextProfileRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/profile',
+  component: NextProfile,
+});
+
+const nextApiDocsRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/api-docs',
+  component: NextApiDocs,
+});
+
+const nextRulesRoute = createRoute({
+  getParentRoute: () => nextLayoutRoute,
+  path: '/next/rules',
+  component: NextRules,
 });
 
 // Create route tree
 const routeTree = rootRoute.addChildren([
   loginRoute,
   nextLoginRoute,
-  nextLayoutRoute.addChildren([nextHostnamesRoute]),
+  nextLayoutRoute.addChildren([nextHostnamesRoute, nextRecordsRoute, nextRulesRoute, nextProvidersRoute, nextTunnelsRoute, nextWebhooksRoute, nextActivityRoute, nextUsersRoute, nextSettingsRoute, nextProfileRoute, nextApiDocsRoute]),
   layoutRoute.addChildren([
     dashboardRoute,
     dnsRoute,

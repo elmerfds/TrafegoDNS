@@ -1,0 +1,11 @@
+/* Account screen */
+.tx .pf-check { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 9px; }
+.tx .pf-check:hover { background: var(--hover); }
+.tx .pf-check[aria-checked='true'] { background: var(--sel); }
+.tx .pf-check:focus-visible { outline: 2px solid var(--t2); outline-offset: -2px; }
+.tx .pf-box { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--t3); box-sizing: border-box; flex-shrink: 0; margin-top: 2px; display: flex; align-items: center; justify-content: center; color: var(--btn-t); font-size: 11px; }
+.tx .pf-check[aria-checked='true'] .pf-box { background: var(--t1); border-color: var(--t1); }
+.tx .pf-avatar { width: 56px; height: 56px; border-radius: 99px; background: var(--sel); display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 20px; object-fit: cover; flex-shrink: 0; }
+.tx .pf-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; word-break: break-all; }
+.tx .pf-q { border-color: transparent; background: transparent; color: var(--t2); }
+.tx .pf-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

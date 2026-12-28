@@ -43,6 +43,17 @@ export const usersApi = {
     return apiClient.get<UsersResponse>(`/users?page=${page}&limit=${limit}`);
   },
 
+  /** Every user, following the server's 100-per-page limit. */
+  async listAllUsers(): Promise<UserListItem[]> {
+    const first = await apiClient.get<UsersResponse>('/users?page=1&limit=100');
+    const all = [...first.users];
+    for (let page = 2; page <= first.pagination.totalPages; page++) {
+      const next = await apiClient.get<UsersResponse>(`/users?page=${page}&limit=100`);
+      all.push(...next.users);
+    }
+    return all;
+  },
+
   async getUser(id: string): Promise<UserListItem> {
     return apiClient.get<UserListItem>(`/users/${id}`);
   },

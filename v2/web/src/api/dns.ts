@@ -12,12 +12,22 @@ export interface DNSRecord {
   content: string;
   ttl: number;
   priority?: number;
+  weight?: number;
+  port?: number;
+  flags?: number;
+  tag?: string;
+  comment?: string;
   proxied?: boolean;
   providerId: string;
   providerRecordId?: string;
   source: string;
   status: 'active' | 'pending' | 'orphaned' | 'error';
   managed: boolean;
+  /** How TrafegoDNS came to manage it; null/absent on older rows (treated as created). */
+  ownership?: 'created' | 'adopted' | 'released';
+  /** Set while a provider rule forbids this record and it is waiting to be removed. */
+  forbiddenAt?: string;
+  forbiddenBy?: string;
   orphanedAt?: string;
   lastSyncedAt?: string;
   createdAt: string;
@@ -39,6 +49,11 @@ export interface UpdateDNSRecordInput {
   content?: string;
   ttl?: number;
   priority?: number;
+  weight?: number;
+  port?: number;
+  flags?: number;
+  tag?: string;
+  comment?: string;
   proxied?: boolean;
 }
 
@@ -74,12 +89,20 @@ interface ApiDNSRecord {
   type: DNSRecordType;
   content: string;
   ttl: number;
-  priority?: number;
-  proxied?: boolean;
+  priority?: number | null;
+  weight?: number | null;
+  port?: number | null;
+  flags?: number | null;
+  tag?: string | null;
+  comment?: string | null;
+  proxied?: boolean | null;
   providerId: string;
   externalId?: string;
   source: string;
   managed: boolean;
+  ownership?: 'created' | 'adopted' | 'released' | null;
+  forbiddenAt?: string | null;
+  forbiddenBy?: string | null;
   orphanedAt?: string | null;
   lastSyncedAt?: string;
   createdAt: string;
@@ -104,8 +127,16 @@ function transformRecord(record: ApiDNSRecord): DNSRecord {
     type: record.type,
     content: record.content,
     ttl: record.ttl,
-    priority: record.priority,
-    proxied: record.proxied,
+    priority: record.priority ?? undefined,
+    weight: record.weight ?? undefined,
+    port: record.port ?? undefined,
+    flags: record.flags ?? undefined,
+    tag: record.tag ?? undefined,
+    comment: record.comment ?? undefined,
+    proxied: record.proxied ?? undefined,
+    ownership: record.ownership ?? undefined,
+    forbiddenAt: record.forbiddenAt ?? undefined,
+    forbiddenBy: record.forbiddenBy ?? undefined,
     providerId: record.providerId,
     providerRecordId: record.externalId,
     source: record.source,
@@ -209,6 +240,11 @@ export const dnsApi = {
 
   async importRecords(data: ImportRecordsInput): Promise<ImportRecordsResponse> {
     return apiClient.post<ImportRecordsResponse>('/dns/records/import', data);
+  },
+
+  /** Claim a record for TrafegoDNS (managed: true) or release it (managed: false). */
+  async setManaged(id: string, managed: boolean): Promise<void> {
+    await apiClient.patch(`/dns/records/${id}/managed`, { managed });
   },
 
   async extendGracePeriod(id: string, minutes: number): Promise<DNSRecord> {

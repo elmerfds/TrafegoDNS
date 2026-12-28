@@ -1,0 +1,10 @@
+.tx .wh-kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.tx .wh-kv dt { color: var(--t3); }
+.tx .wh-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tx .wh-code { margin: 0; padding: 12px 14px; max-height: 260px; overflow: auto; border-radius: 10px; background: var(--sunk); border: 1px solid var(--line2); font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--t1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tx .wh-slots { display: flex; gap: 2px; height: 22px; align-items: stretch; }
+.tx .wh-slots span { flex: 1 1 0; min-width: 2px; border-radius: 2px; }
+.tx .wh-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; border: 0; margin: 0; padding: 0; }
+.tx .wh-events label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.tx .wh-events input { width: 16px; height: 16px; accent-color: var(--t1); }
+.tx .wh-lbl { color: var(--t3); font-size: 13px; margin-bottom: 6px; }
