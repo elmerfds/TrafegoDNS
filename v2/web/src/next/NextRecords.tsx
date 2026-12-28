@@ -20,7 +20,7 @@ import { RecordDialog } from './recordsForm';
 import { ImportDialog, SyncDialog } from './recordsImport';
 import { RecordDetail } from './recordsDetail';
 import {
-  COLUMNS, RECORD_TYPES, SOURCES, activeFilterCount, bulkDeleteSentence, emptyText, exportFileName, exportScopeText,
+  COLUMNS, RECORD_TYPES, SOURCES, activeFilterCount, bulkDeleteSentence, emptyText, exportFileName, exportFilters, exportScopeText,
   graceRemaining, plural, providerMono, rangeText, recordState, toFilters, ttlShort, visibleColumns, zonesOf,
   type ListState, type ProviderInfo, type Scope, type SortId,
 } from './recordsLogic';
@@ -172,13 +172,7 @@ export function NextRecords() {
 
   const download = useMutation({
     mutationFn: async (format: 'json' | 'csv') => {
-      const args = {
-        format,
-        providerId: list.providerId !== 'all' ? list.providerId : undefined,
-        type: list.type !== 'all' ? (list.type as DNSRecord['type']) : undefined,
-        managed: list.scope === 'managed' ? true : list.scope === 'unmanaged' ? false : undefined,
-      };
-      const data = await dnsApi.exportRecords(args);
+      const data = await dnsApi.exportRecords({ format, ...exportFilters(list) });
       const text = format === 'csv' ? (data as string) : JSON.stringify(data, null, 2);
       const url = URL.createObjectURL(new Blob([text], { type: format === 'csv' ? 'text/csv' : 'application/json' }));
       const a = document.createElement('a');

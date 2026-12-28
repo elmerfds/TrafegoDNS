@@ -14,6 +14,8 @@ import {
   updateDnsRecordSchema,
   multiCreateDnsRecordSchema,
   dnsRecordFilterSchema,
+  exportRecordsSchema,
+  type DnsRecordFilter,
   toggleManagedSchema,
   extendGraceSchema,
   importRecordsSchema,
@@ -31,13 +33,10 @@ function escapeLike(value: string): string {
 }
 
 /**
- * List DNS records with filtering and pagination
+ * Where clause for the record filters shared by the list and the export, so an
+ * export gives exactly what the list shows.
  */
-export const listRecords = asyncHandler(async (req: Request, res: Response) => {
-  const filter = dnsRecordFilterSchema.parse(req.query);
-  const db = getDatabase();
-
-  // Build where conditions
+function recordConditions(filter: Omit<DnsRecordFilter, 'page' | 'limit' | 'orderBy' | 'direction'>) {
   const conditions = [];
   if (filter.type) {
     conditions.push(eq(dnsRecords.type, filter.type));
@@ -83,7 +82,17 @@ export const listRecords = asyncHandler(async (req: Request, res: Response) => {
     }
   }
 
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+  return conditions.length > 0 ? and(...conditions) : undefined;
+}
+
+/**
+ * List DNS records with filtering and pagination
+ */
+export const listRecords = asyncHandler(async (req: Request, res: Response) => {
+  const filter = dnsRecordFilterSchema.parse(req.query);
+  const db = getDatabase();
+
+  const whereClause = recordConditions(filter);
 
   // Get total count
   const countResult = await db
@@ -709,27 +718,9 @@ export const toggleManaged = asyncHandler(async (req: Request, res: Response) =>
  * Supports JSON and CSV formats
  */
 export const exportRecords = asyncHandler(async (req: Request, res: Response) => {
-  const { format = 'json', providerId, type, managed } = req.query as {
-    format?: 'json' | 'csv';
-    providerId?: string;
-    type?: string;
-    managed?: string;
-  };
+  const { format, ...filter } = exportRecordsSchema.parse(req.query);
   const db = getDatabase();
-
-  // Build where conditions
-  const conditions = [];
-  if (providerId) {
-    conditions.push(eq(dnsRecords.providerId, providerId));
-  }
-  if (type) {
-    conditions.push(eq(dnsRecords.type, type as typeof dnsRecords.type.enumValues[number]));
-  }
-  if (managed !== undefined) {
-    conditions.push(eq(dnsRecords.managed, managed === 'true'));
-  }
-
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+  const whereClause = recordConditions(filter);
 
   const records = await db
     .select()

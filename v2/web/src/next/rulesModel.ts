@@ -4,7 +4,7 @@
  * rules, saying in plain words what each does, counting the names it matches, and
  * working out what happens to a name typed into "Test a hostname".
  */
-import { format } from 'date-fns';
+import { shortDate } from './dates';
 import type { ExcludedHostname } from '../api/excludedHostnames';
 import type { HostnameOverride } from '../api/overrides';
 import type { PreservedHostname } from '../api/preservedHostnames';
@@ -229,7 +229,7 @@ export function sourceLabel(rule: Rule): string {
   if (rule.source === 'env') return 'Compose file';
   if (!rule.createdAt) return 'Here';
   const d = new Date(rule.createdAt);
-  return Number.isNaN(d.getTime()) ? 'Here' : `Here, ${format(d, 'MMM d')}`;
+  return Number.isNaN(d.getTime()) ? 'Here' : `Here, ${shortDate(d)}`;
 }
 
 export interface RuleRoute {

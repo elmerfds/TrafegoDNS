@@ -1,5 +1,5 @@
 /** Pure helpers for the Activity screen: sentences, grouping by day, diffs and application log parsing. */
-import { format, isToday, isYesterday } from 'date-fns';
+import { dayKey, isTodayAt as isToday, isYesterdayAt as isYesterday, longDay } from './dates';
 import type { AuditLog } from '../api/health';
 import type { SecurityLogEntry } from '../api/security';
 
@@ -185,10 +185,10 @@ export interface DayGroup { key: string; label: string; sub: string; items: Entr
 export function groupByDay(entries: readonly Entry[]): DayGroup[] {
   const groups: DayGroup[] = [];
   for (const e of entries) {
-    const key = format(e.at, 'yyyy-MM-dd');
+    const key = dayKey(e.at);
     let g = groups[groups.length - 1];
     if (!g || g.key !== key) {
-      g = { key, label: isToday(e.at) ? 'Today' : isYesterday(e.at) ? 'Yesterday' : format(e.at, 'EEEE d MMMM'), sub: isToday(e.at) || isYesterday(e.at) ? format(e.at, 'EEEE d MMMM') : format(e.at, 'yyyy'), items: [] };
+      g = { key, label: isToday(e.at) ? 'Today' : isYesterday(e.at) ? 'Yesterday' : longDay(e.at), sub: isToday(e.at) || isYesterday(e.at) ? longDay(e.at) : String(e.at.getFullYear()), items: [] };
       groups.push(g);
     }
     g.items.push(e);

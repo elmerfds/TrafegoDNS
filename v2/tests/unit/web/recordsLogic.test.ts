@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { DNSRecord } from '../../../web/src/api/dns';
 import {
   EMPTY_FORM, activeFilterCount, buildCreate, buildUpdate, bulkDeleteSentence, canPreserve, createdSentence, defaultTtl,
-  emptyText, exportScopeText, extraFields, formFromRecord, graceRemaining, parseImportText, rangeText, recordState,
+  emptyText, exportFilters, exportScopeText, ownershipText, extraFields, formFromRecord, graceRemaining, parseImportText, rangeText, recordState,
   resolveForProvider, syncSentence, toFilters, ttlLabel, ttlShort, validateForm, visibleColumns, zonesOf,
   type ListState, type ProviderInfo,
 } from '../../../web/src/next/recordsLogic';
@@ -191,5 +191,24 @@ describe('preserve', () => {
   it('refuses wildcards', () => {
     expect(canPreserve('*.example.com')).toBe(false);
     expect(canPreserve('app.example.com')).toBe(true);
+  });
+});
+
+describe('export follows the view', () => {
+  it('sends every list filter except paging and sort', () => {
+    const f = exportFilters(state({ scope: 'orphaned', zone: 'example.com', source: 'api', search: ' app ', type: 'A', providerId: 'p1', page: 3 }));
+    expect(f).toEqual({ status: 'orphaned', zone: 'example.com', source: 'api', search: 'app', type: 'A', providerId: 'p1' });
+  });
+
+  it('says what the file will hold', () => {
+    expect(exportScopeText(state({ scope: 'orphaned', zone: 'example.com', source: 'api', search: 'app' }), {}))
+      .toBe('Downloads orphaned records on every provider, in example.com, from the app or API, matching “app”.');
+  });
+});
+
+describe('ownershipText', () => {
+  it('only promises deletion for records made for containers', () => {
+    expect(ownershipText(rec({ managed: true, ownership: 'created', source: 'traefik' })).detail).toMatch(/deletes the record when its name stops being used/);
+    expect(ownershipText(rec({ managed: true, ownership: 'created', source: 'managed' })).detail).toMatch(/Clean-up never deletes it/);
   });
 });

@@ -205,11 +205,9 @@ export const dnsApi = {
     }>('/dns/records/sync', params);
   },
 
-  async exportRecords(filters?: {
+  /** Export with the same filters as the list (paging aside), so the file matches the view. */
+  async exportRecords(filters?: Omit<DNSRecordFilters, 'page' | 'limit' | 'orderBy' | 'direction' | 'hostname'> & {
     format?: 'json' | 'csv';
-    providerId?: string;
-    type?: DNSRecordType;
-    managed?: boolean;
   }): Promise<ExportRecordsResponse | string> {
     const params: Record<string, unknown> = { ...filters };
     if (filters?.managed !== undefined) {
